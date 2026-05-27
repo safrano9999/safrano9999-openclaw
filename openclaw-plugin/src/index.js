@@ -356,6 +356,23 @@ export default definePluginEntry({
   configSchema,
   register(api) {
     api.registerTool((ctx) => createDailynewsTool(ctx), { names: ["dailynews_run"] });
+    api.registerCommand({
+      name: "dailynews",
+      description: "Generate the Dailynews PDF and send it as media.",
+      acceptsArgs: false,
+      requireAuth: true,
+      handler: async (ctx) => {
+        const outputPath = await runDailynews(
+          {
+            config: api.config,
+            pluginConfig: api.pluginConfig,
+            workspaceDir: readString(ctx?.workspaceDir) ?? readString(ctx?.agentDir),
+          },
+          {},
+        );
+        return { text: `Dailynews erzeugt.\nMEDIA:${outputPath}` };
+      },
+    });
     registerDailynewsWebhook(api);
   },
 });
