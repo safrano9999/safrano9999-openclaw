@@ -1,0 +1,145 @@
+{
+  "_comment": "Dailynews — Konfiguration. Script nicht anfassen, nur diese Datei.",
+  "design": {
+    "accent_color": "#C0001A",
+    "ink_color": "#111111",
+    "body_color": "#2A2A2A",
+    "muted_color": "#888888",
+    "divider_color": "#CCCCCC",
+    "link_color": "#1A5EA8",
+    "font_headline": 16,
+    "font_body": 12,
+    "font_section": 14,
+    "font_trend": 14,
+    "margin_cm": 2.0,
+    "items_per_feed": 8
+  },
+  "feeds": [
+    {
+      "name": "📰 BILD",
+      "url": "https://www.bild.de/feed/news.xml"
+    },
+    {
+      "name": "📰 Die Welt",
+      "url": "https://www.welt.de/feeds/latest.rss"
+    },
+    {
+      "name": "📻 Deutschlandfunk",
+      "url": "https://www.deutschlandfunk.de/nachrichten-100.rss"
+    },
+    {
+      "name": "🦅 Fox News",
+      "url": "https://feeds.foxnews.com/foxnews/latest"
+    },
+    {
+      "name": "📺 CNN",
+      "url": "http://rss.cnn.com/rss/edition.rss"
+    },
+    {
+      "name": "🇺🇦 Ukraine (BBC)",
+      "url": "https://feeds.bbci.co.uk/news/world/europe/rss.xml",
+      "keyword_filter": [
+        "ukraine",
+        "kyiv",
+        "zelensky",
+        "selenskyj",
+        "russian",
+        "russland",
+        "putin"
+      ]
+    },
+    {
+      "name": "🇺🇦 Ukraine (Tagesschau)",
+      "url": "https://www.tagesschau.de/xml/rss2/",
+      "keyword_filter": [
+        "ukraine",
+        "kiew",
+        "kyiv",
+        "zelensky",
+        "selenskyj",
+        "russland",
+        "putin"
+      ]
+    },
+    {
+      "name": "🕌 Iran (BBC Middle East)",
+      "url": "https://feeds.bbci.co.uk/news/world/middle_east/rss.xml",
+      "keyword_filter": [
+        "iran",
+        "teheran",
+        "tehran",
+        "khamenei",
+        "nuclear",
+        "atom",
+        "irgc"
+      ]
+    },
+    {
+      "name": "🕌 Iran (ZDF)",
+      "url": "https://www.zdf.de/rss/zdf/nachrichten",
+      "keyword_filter": [
+        "iran",
+        "teheran",
+        "khamenei",
+        "atomstreit",
+        "nahost",
+        "israel"
+      ]
+    },
+    {
+      "name": "⚽ Kicker — Bundesliga",
+      "url": "https://newsfeed.kicker.de/news/bundesliga"
+    },
+    {
+      "name": "⚽ Kicker — 2. Bundesliga",
+      "url": "https://newsfeed.kicker.de/news/2bundesliga"
+    },
+    {
+      "name": "🏆 ORF Sport (Oesterreich)",
+      "url": "https://rss.orf.at/sport.xml",
+      "keyword_filter": [
+        "fussball",
+        "fußball",
+        "bundesliga",
+        "austria",
+        "rapid",
+        "lask",
+        "sturm",
+        "salzburg"
+      ]
+    },
+    {
+      "name": "🎽 Sky Sports Football",
+      "url": "https://www.skysports.com/rss/12040"
+    }
+  ],
+  "football": {
+    "fixtures_matchdays": 4,
+    "fixture_leagues": {
+      "🇩🇪 Bundesliga (1. Liga)": "ger.1",
+      "🇩🇪 2. Bundesliga": "ger.2",
+      "🇦🇹 Oesterreichische Bundesliga": "aut.1",
+      "🏆 Champions League": "uefa.champions",
+      "🌍 UEFA Europa League": "uefa.europa"
+    },
+    "table_leagues": {
+      "🇩🇪 Bundesliga (1. Liga)": "ger.1",
+      "🇩🇪 2. Bundesliga": "ger.2",
+      "🇦🇹 Oesterreichische Bundesliga": "aut.1",
+      "🏆 Champions League": "uefa.champions"
+    }
+  },
+  "weather": {
+    "location": "Salzburg",
+    "timezone": "Europe/Vienna"
+  },
+  "trends": {
+    "regions": {
+      "🇩🇪 Deutschland": "https://trends24.in/germany/",
+      "🇦🇹 Oesterreich": "https://trends24.in/austria/",
+      "🇨🇭 Schweiz": "https://trends24.in/switzerland/",
+      "🇺🇸 USA": "https://trends24.in/united-states/"
+    },
+    "max_per_region": 10
+  }
+}
