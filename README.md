@@ -38,13 +38,13 @@ The plugin creates `openclaw-plugin/.venv` on first run unless
 
 ## Release Zip
 
-Plugin zips are built by GitHub Actions when an `openclaw-plugin-v*` tag is
-pushed. The moving release tag is `openclaw-plugin-latest`.
+Plugin zips are built by GitHub Actions when a date tag such as `2026.5.27` is
+pushed. The moving release tag is `latest`.
 
 Download example:
 
 ```bash
-gh release download openclaw-plugin-latest \
+gh release download latest \
   --repo safrano9999/DAILYNEWS \
   --pattern 'dailynews-openclaw-plugin.zip'
 ```
