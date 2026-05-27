@@ -38,13 +38,18 @@ The plugin creates `openclaw-plugin/.venv` on first run unless
 
 ## Release Zip
 
-Plugin zips are built by GitHub Actions when the date tag `2026.5.27` is
-pushed. The release tag is exactly `2026.5.27`.
+Plugin zips are built by GitHub Actions when a manual date tag is pushed. Use
+the `YYYY.M.D` convention without leading zeroes, for example `2026.5.27`.
+The same build also overwrites the moving `latest` release.
 
 Download example:
 
 ```bash
 gh release download 2026.5.27 \
+  --repo safrano9999/DAILYNEWS \
+  --pattern 'dailynews-openclaw-plugin.zip'
+
+gh release download latest \
   --repo safrano9999/DAILYNEWS \
   --pattern 'dailynews-openclaw-plugin.zip'
 ```
