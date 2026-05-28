@@ -10,7 +10,7 @@
   "dependencies": {},
   "openclaw": {
     "extensions": [
-      "./src/index.js"
+      "./index.js"
     ],
     "compat": {
       "pluginApi": ">=2026.5.12-beta.1",

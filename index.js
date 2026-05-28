@@ -5,8 +5,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { definePluginEntry } from "openclaw/plugin-sdk/plugin-entry";
 
-const pluginRoot = path.resolve(fileURLToPath(new URL("..", import.meta.url)));
-const generatorPath = path.join(pluginRoot, "dailynews", "generate.py");
+const pluginRoot = path.resolve(fileURLToPath(new URL(".", import.meta.url)));
+const generatorPath = path.join(pluginRoot, "generate.py");
 const defaultConfigPath = path.join(pluginRoot, "config.json");
 const requirementsPath = path.join(pluginRoot, "requirements.txt");
 const venvDir = path.join(pluginRoot, ".venv");
@@ -109,11 +109,12 @@ function expandHome(raw) {
 }
 
 function resolveWorkspaceDir(ctx, params) {
-  const cfg = readPluginConfig(ctx);
   const configured = readString(params.workspaceDir);
+  const runtimeWorkspace = resolveAgentWorkspaceDir(readRuntimeConfig(ctx), "main");
   const workspace =
     configured ??
     readString(ctx.workspaceDir) ??
+    runtimeWorkspace ??
     readString(ctx.agentDir) ??
     readString(process.env.OPENCLAW_WORKSPACE_DIR) ??
     process.cwd();
@@ -136,7 +137,7 @@ function resolveAgentWorkspaceDir(config, agentId) {
   const entry = list.find((item) => isRecord(item) && item.id === normalizedAgentId);
   const entryWorkspace = isRecord(entry) ? readString(entry.workspace) : undefined;
   const defaultWorkspace = isRecord(agents.defaults) ? readString(agents.defaults.workspace) : undefined;
-  return entryWorkspace ?? defaultWorkspace ?? readString(process.env.OPENCLAW_WORKSPACE_DIR) ?? process.cwd();
+  return entryWorkspace ?? defaultWorkspace;
 }
 
 function timestampName(date = new Date()) {
@@ -298,7 +299,9 @@ function resolveWebhookConfig(api) {
   const pathValue = readString(webhook.path) ?? defaultWebhookPath;
   const workspaceDir =
     readString(webhook.workspaceDir) ??
-    resolveAgentWorkspaceDir(readRuntimeConfig(api), readString(webhook.agentId) ?? "main");
+    resolveAgentWorkspaceDir(readRuntimeConfig(api), readString(webhook.agentId) ?? "main") ??
+    readString(process.env.OPENCLAW_WORKSPACE_DIR) ??
+    process.cwd();
   return {
     path: pathValue,
     workspaceDir,

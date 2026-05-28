@@ -1,5 +1,11 @@
 # DAILYNEWS
 
+[![OpenClaw plugin](https://github.com/safrano9999/DAILYNEWS/actions/workflows/openclaw-plugin-release.yml/badge.svg)](https://github.com/safrano9999/DAILYNEWS/actions/workflows/openclaw-plugin-release.yml)
+
+**Download (always the latest CI build):**
+[`dailynews-latest.zip`](https://github.com/safrano9999/DAILYNEWS/releases/download/latest/dailynews-latest.zip)
+· [`.sha256`](https://github.com/safrano9999/DAILYNEWS/releases/download/latest/dailynews-latest.zip.sha256)
+
 OpenClaw plugin for generating the Dailynews PDF and sending it through the
 configured OpenClaw channel.
 
