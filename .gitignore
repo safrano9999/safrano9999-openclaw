@@ -3,3 +3,5 @@ node_modules/
 __pycache__/
 *.pyc
 DAILYNEWS/
+config.sh
+python_header.py
