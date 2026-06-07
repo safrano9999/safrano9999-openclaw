@@ -20,6 +20,11 @@ The plugin registers:
 - slash command: `/dailynews`
 - webhook: `POST /plugins/dailynews`
 
+Enter this to trigger webhook from inside container:
+```bash
+curl -sS -X POST -H "Authorization: Bearer ${OPENCLAW_GATEWAY_TOKEN}" "http://127.0.0.1:${OPENCLAW_GATEWAY_PORT:-18789}/plugins/dailynews"
+```
+
 On this host the OpenClaw cron jobs run it at `09:30` and `19:00`
 (`Europe/Vienna`) and announce the generated PDF to Telegram.
 
