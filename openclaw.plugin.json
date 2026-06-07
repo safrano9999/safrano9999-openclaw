@@ -58,6 +58,25 @@
             "description": "Explicit workspace override for the webhook."
           }
         }
+      },
+      "delivery": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "Optional outbound destination used by the webhook.",
+        "properties": {
+          "channel": {
+            "type": "string",
+            "default": "telegram"
+          },
+          "target": {
+            "type": "string",
+            "description": "Telegram chat id or another channel-specific destination."
+          },
+          "accountId": {
+            "type": "string",
+            "description": "Optional channel account id."
+          }
+        }
       }
     }
   }

@@ -59,6 +59,25 @@ const configSchema = {
         },
       },
     },
+    delivery: {
+      type: "object",
+      additionalProperties: false,
+      description: "Optional outbound destination used by the webhook.",
+      properties: {
+        channel: {
+          type: "string",
+          default: "telegram",
+        },
+        target: {
+          type: "string",
+          description: "Telegram chat id or another channel-specific destination.",
+        },
+        accountId: {
+          type: "string",
+          description: "Optional channel account id.",
+        },
+      },
+    },
   },
 };
 
@@ -290,6 +309,38 @@ function sendJson(res, statusCode, payload) {
   res.end(`${JSON.stringify(payload, null, 2)}\n`);
 }
 
+async function deliverDailynewsIfConfigured(api, outputPath) {
+  const delivery = isRecord(readPluginConfig(api).delivery) ? readPluginConfig(api).delivery : {};
+  const target = readString(delivery.target);
+  if (!target) {
+    return false;
+  }
+  const channel = readString(delivery.channel) ?? "telegram";
+  const adapter = await api.runtime.channel.outbound.loadAdapter(channel);
+  if (adapter?.sendMedia) {
+    await adapter.sendMedia({
+      cfg: api.runtime.config?.current?.() ?? api.config,
+      to: target,
+      text: "Dailynews",
+      mediaUrl: outputPath,
+      mediaLocalRoots: [path.dirname(outputPath)],
+      forceDocument: true,
+      ...(readString(delivery.accountId) ? { accountId: delivery.accountId } : {}),
+    });
+    return true;
+  }
+  if (adapter?.sendText) {
+    await adapter.sendText({
+      cfg: api.runtime.config?.current?.() ?? api.config,
+      to: target,
+      text: `Dailynews erzeugt.\nMEDIA:${outputPath}`,
+      ...(readString(delivery.accountId) ? { accountId: delivery.accountId } : {}),
+    });
+    return true;
+  }
+  throw new Error(`No outbound adapter configured for ${channel}.`);
+}
+
 function resolveWebhookConfig(api) {
   const cfg = readPluginConfig(api);
   const webhook = isRecord(cfg.webhook) ? cfg.webhook : {};
@@ -334,10 +385,12 @@ function registerDailynewsWebhook(api) {
           },
           {},
         );
+        const delivered = await deliverDailynewsIfConfigured(api, outputPath);
         sendJson(res, 200, {
           ok: true,
           path: outputPath,
           media: `MEDIA:${outputPath}`,
+          delivered,
         });
       } catch (error) {
         api.logger.error?.(`dailynews webhook failed: ${error instanceof Error ? error.message : String(error)}`);
