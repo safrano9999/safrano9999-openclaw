@@ -29,7 +29,8 @@ from reportlab.platypus import (
 
 
 README_DIR = Path(os.environ.get("SAFRANO9999_README_DIR", "/README"))
-REF_SOURCE = Path("/opt/safrano9999/WELCOME/ref.conf")
+LOCAL_REFERENCE = Path(__file__).resolve().with_name("ref.conf")
+REF_SOURCE = LOCAL_REFERENCE if LOCAL_REFERENCE.is_file() else Path("/opt/safrano9999/WELCOME/ref.conf")
 PAPER_SOURCE = Path(
     "/opt/safrano9999/SCRIPTS/safrano9999/image/readme/paper.pdf"
 )
