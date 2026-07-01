@@ -1,0 +1,51 @@
+name: OpenClaw plugin
+
+on:
+  pull_request:
+  push:
+    branches:
+      - "**"
+    tags:
+      - "20*.*.*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  ZIP_NAME: welcome-latest.zip
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Check plugin sources
+        run: bash scripts/check.sh
+      - name: Build plugin archive
+        run: bash ./openclaw_plugin_zip.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: welcome-latest
+          path: |
+            ${{ env.ZIP_NAME }}
+            ${{ env.ZIP_NAME }}.sha256
+      - name: Publish release assets
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME}"
+          gh release view "$tag" >/dev/null 2>&1 \
+            && gh release upload "$tag" "$ZIP_NAME" "$ZIP_NAME.sha256" --clobber \
+            || gh release create "$tag" "$ZIP_NAME" "$ZIP_NAME.sha256" --title "$tag" --notes "WELCOME OpenClaw plugin."
+          gh release view latest >/dev/null 2>&1 \
+            && gh release upload latest "$ZIP_NAME" "$ZIP_NAME.sha256" --clobber \
+            || gh release create latest "$ZIP_NAME" "$ZIP_NAME.sha256" --target "$GITHUB_SHA" --title latest --notes "Latest WELCOME OpenClaw plugin."
