@@ -11,6 +11,7 @@ on:
 
 permissions:
   contents: write
+  actions: write
 
 env:
   ZIP_NAME: welcome-latest.zip
@@ -20,6 +21,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Purge old Actions artifacts
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/purge-github-actions-artifacts.sh
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
@@ -33,6 +39,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: welcome-latest
+          retention-days: 1
           path: |
             ${{ env.ZIP_NAME }}
             ${{ env.ZIP_NAME }}.sha256
@@ -49,3 +56,9 @@ jobs:
           gh release view latest >/dev/null 2>&1 \
             && gh release upload latest "$ZIP_NAME" "$ZIP_NAME.sha256" --clobber \
             || gh release create latest "$ZIP_NAME" "$ZIP_NAME.sha256" --target "$GITHUB_SHA" --title latest --notes "Latest WELCOME OpenClaw plugin."
+      - name: Purge Actions artifacts after run
+        if: always()
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/purge-github-actions-artifacts.sh
