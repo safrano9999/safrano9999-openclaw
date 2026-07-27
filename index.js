@@ -106,7 +106,11 @@ function sendJson(res, status, body) {
 }
 
 async function commandReply(api) {
-  return { text: title(), mediaUrl: await ensurePdf(api) };
+  return {
+    text: title(),
+    mediaUrl: await ensurePdf(api),
+    mediaLocalRoots: ["/README"],
+  };
 }
 
 export default definePluginEntry({
