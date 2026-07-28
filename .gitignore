@@ -4,3 +4,5 @@ __pycache__/
 *.pyc
 DAILYNEWS/
 .tag
+/dailynews-latest.zip
+/dailynews-latest.zip.sha256
