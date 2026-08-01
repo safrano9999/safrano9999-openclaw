@@ -98,14 +98,17 @@ jobs:
           set -Eeuo pipefail
           image="${IMAGE_NAME}:${{ inputs.image_tag }}"
           docker pull "$image"
+          actual_version="$(
+            docker run --rm --entrypoint node "$image" \
+              -p "require('/app/package.json').version"
+          )"
+          test "$actual_version" = "$EXPECTED_OPENCLAW_VERSION"
           docker run --rm \
-            -e EXPECTED_OPENCLAW_VERSION \
             --entrypoint bash "$image" -lc '
             set -euo pipefail
             test -x /usr/local/bin/openclaw-ephemeral.py
             test -x /usr/local/bin/openclaw-ephemeral-yolo
             test -f /root/.openclaw/extensions/note/openclaw.plugin.json
-            test "$(jq -r .version /app/package.json)" = "$EXPECTED_OPENCLAW_VERSION"
           '
           test "$(docker image inspect --format '{{json .Config.Entrypoint}}' "$image")" \
             = '["tini","-s","--","/usr/local/bin/openclaw-ephemeral.py"]'
