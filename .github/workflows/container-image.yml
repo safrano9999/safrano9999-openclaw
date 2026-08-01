@@ -1,15 +1,16 @@
+# Source of truth: SCRIPTS/githubactions. Generated copies are overwritten.
 name: safrano9999-openclaw-testing build_image
 
 on:
   workflow_dispatch:
     inputs:
       image_tag:
-        description: Docker image tag in addition to latest
+        description: GHCR image tag in addition to latest
         required: true
         default: 2026.7.2-beta.5
         type: string
       push_latest:
-        description: Also publish openclaw-ephemeral-testing:latest
+        description: Also publish safrano9999-openclaw-testing:latest
         required: true
         default: true
         type: boolean
@@ -38,7 +39,7 @@ env:
   IMAGE_NAME: ghcr.io/safrano9999/safrano9999-openclaw-testing
   OPENCLAW_VERSION: 2026.7.2-beta.5
   OPENCLAW_SOURCE_COMMIT: ee929dbb857c717a60f3b2b502db5a6dd31b5c11
-  OPENCLAW_BASE_IMAGE: docker.io/openclaw/openclaw:2026.7.2-beta.5-slim@sha256:86e0a480a37d879311c9723ad2487cca9eb6c1925fa4732dec3f505b4728eee9
+  OPENCLAW_BASE_IMAGE: ghcr.io/safrano9999/openclaw-ephemeral-testing:latest
   DETERMINISTIC_REPOSITORY: safrano9999/openclaw-deterministic-latest
 
 jobs:
@@ -74,7 +75,7 @@ jobs:
             exit 1
           }
 
-          grep -F -- "$OPENCLAW_BASE_IMAGE" Containerfile >/dev/null
+          grep -F -- "ARG OPENCLAW_BASE_IMAGE=${OPENCLAW_BASE_IMAGE}" Containerfile >/dev/null
           grep -F -- "ARG OPENCLAW_VERSION=${OPENCLAW_VERSION}" Containerfile >/dev/null
           grep -F -- "ARG OPENCLAW_SOURCE_COMMIT=${OPENCLAW_SOURCE_COMMIT}" Containerfile >/dev/null
           grep -F -- "$DETERMINISTIC_REPOSITORY" build/install-openclaw-deterministic.sh >/dev/null
@@ -113,7 +114,7 @@ jobs:
             exit 1
           fi
 
-      - name: Resolve Docker tags
+      - name: Resolve GHCR tags
         id: metadata
         shell: bash
         env:
@@ -122,7 +123,7 @@ jobs:
         run: |
           set -Eeuo pipefail
           [[ "$IMAGE_TAG" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]] || {
-            printf 'Invalid Docker image tag: %s\n' "$IMAGE_TAG" >&2
+            printf 'Invalid image tag: %s\n' "$IMAGE_TAG" >&2
             exit 1
           }
 
@@ -150,13 +151,14 @@ jobs:
         with:
           context: .
           file: Containerfile
+          pull: true
+          no-cache: true
           push: true
           tags: ${{ steps.metadata.outputs.tags }}
           build-args: |
+            OPENCLAW_BASE_IMAGE=${{ env.OPENCLAW_BASE_IMAGE }}
             OPENCLAW_VERSION=${{ env.OPENCLAW_VERSION }}
             OPENCLAW_SOURCE_COMMIT=${{ env.OPENCLAW_SOURCE_COMMIT }}
             OPENCLAW_DETERMINISTIC_RELEASE_TAG=${{ steps.deterministic.outputs.release_tag }}
             OPENCLAW_DETERMINISTIC_ASSET=${{ steps.deterministic.outputs.release_asset }}
             OPENCLAW_DETERMINISTIC_SHA256=${{ steps.deterministic.outputs.release_sha256 }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
