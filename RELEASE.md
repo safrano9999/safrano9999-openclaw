@@ -1,15 +1,9 @@
 # safrano9999-openclaw-testing release contract
 
-This repository is the Beta 5 testing lane. Stable tags belong to the separate
-`openclaw-ephemeral` repository and must not be produced here.
-
-A releasable build requires:
-
-- the GHCR base image recorded in `pinned.md` and `Containerfile`
-- source commit `ee929dbb857c717a60f3b2b502db5a6dd31b5c11`
-- an immutable compatibility release tag, asset name, and SHA-256 supplied
-  through the three required `OPENCLAW_DETERMINISTIC_*` build arguments
-- a successful unit-test job before build and push
+Every published image must inherit
+`ghcr.io/safrano9999/openclaw-ephemeral-testing:latest` directly. The build
+must not acquire upstream OpenClaw, apply the deterministic release, or install
+NOTE again.
 
 The published repository is
 `ghcr.io/safrano9999/safrano9999-openclaw-testing`; its rolling tag is

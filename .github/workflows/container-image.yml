@@ -14,18 +14,6 @@ on:
         required: true
         default: true
         type: boolean
-      deterministic_release_tag:
-        description: Immutable release tag from safrano9999/openclaw-deterministic-latest
-        required: true
-        type: string
-      deterministic_asset:
-        description: Release tar.gz containing the patched dist directory
-        required: true
-        type: string
-      deterministic_sha256:
-        description: SHA256 of the deterministic release asset
-        required: true
-        type: string
 
 permissions:
   contents: read
@@ -37,80 +25,27 @@ concurrency:
 
 env:
   IMAGE_NAME: ghcr.io/safrano9999/safrano9999-openclaw-testing
-  OPENCLAW_VERSION: 2026.7.2-beta.5
-  OPENCLAW_SOURCE_COMMIT: ee929dbb857c717a60f3b2b502db5a6dd31b5c11
   OPENCLAW_BASE_IMAGE: ghcr.io/safrano9999/openclaw-ephemeral-testing:latest
-  DETERMINISTIC_REPOSITORY: safrano9999/openclaw-deterministic-latest
+  EXPECTED_OPENCLAW_VERSION: 2026.7.2-beta.5
 
 jobs:
-  test-build-publish:
+  build-publish:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 30
     steps:
       - name: Check out testing image source
         uses: actions/checkout@v4
         with:
           persist-credentials: false
 
-      - name: Validate immutable inputs and Containerfile contract
-        id: deterministic
+      - name: Validate inherited-image contract
         shell: bash
-        env:
-          RELEASE_TAG: ${{ inputs.deterministic_release_tag }}
-          RELEASE_ASSET: ${{ inputs.deterministic_asset }}
-          RELEASE_SHA256: ${{ inputs.deterministic_sha256 }}
         run: |
           set -Eeuo pipefail
-
-          [[ "$RELEASE_TAG" =~ ^2026\.7\.2-beta\.5-deterministic\.[0-9]+$ ]] || {
-            printf 'Invalid deterministic release tag: %s\n' "$RELEASE_TAG" >&2
-            exit 1
-          }
-          [[ "$RELEASE_ASSET" == "openclaw-${OPENCLAW_VERSION}-deterministic.tar.gz" ]] || {
-            printf 'Unexpected deterministic asset: %s\n' "$RELEASE_ASSET" >&2
-            exit 1
-          }
-          [[ "$RELEASE_SHA256" =~ ^[[:xdigit:]]{64}$ ]] || {
-            printf 'Invalid deterministic asset SHA256\n' >&2
-            exit 1
-          }
-
           grep -F -- "ARG OPENCLAW_BASE_IMAGE=${OPENCLAW_BASE_IMAGE}" Containerfile >/dev/null
-          grep -F -- "ARG OPENCLAW_VERSION=${OPENCLAW_VERSION}" Containerfile >/dev/null
-          grep -F -- "ARG OPENCLAW_SOURCE_COMMIT=${OPENCLAW_SOURCE_COMMIT}" Containerfile >/dev/null
-          grep -F -- "$DETERMINISTIC_REPOSITORY" build/install-openclaw-deterministic.sh >/dev/null
-
-          {
-            printf 'release_tag=%s\n' "$RELEASE_TAG"
-            printf 'release_asset=%s\n' "$RELEASE_ASSET"
-            printf 'release_sha256=%s\n' "${RELEASE_SHA256,,}"
-          } >>"$GITHUB_OUTPUT"
-
-      - name: Run ephemeral configuration tests
-        run: python3 -m unittest discover -s tests -v
-
-      - name: Verify public deterministic release asset
-        shell: bash
-        env:
-          RELEASE_TAG: ${{ steps.deterministic.outputs.release_tag }}
-          RELEASE_ASSET: ${{ steps.deterministic.outputs.release_asset }}
-          RELEASE_SHA256: ${{ steps.deterministic.outputs.release_sha256 }}
-        run: |
-          set -Eeuo pipefail
-          asset_path="${RUNNER_TEMP}/${RELEASE_ASSET}"
-          release_url="https://github.com/${DETERMINISTIC_REPOSITORY}/releases/download/${RELEASE_TAG}/${RELEASE_ASSET}"
-
-          curl --fail --location --retry 3 --proto '=https' --tlsv1.2 \
-            --output "$asset_path" "$release_url"
-          printf '%s  %s\n' "$RELEASE_SHA256" "$asset_path" | sha256sum --check --strict -
-
-          tar -tzf "$asset_path" >"${RUNNER_TEMP}/deterministic-asset-files.txt"
-          grep -Eq '^(\./)?dist/' "${RUNNER_TEMP}/deterministic-asset-files.txt" || {
-            printf 'Deterministic asset does not contain a top-level dist directory\n' >&2
-            exit 1
-          }
-          if grep -Eq '(^|/)(\.\.|/)(/|$)' "${RUNNER_TEMP}/deterministic-asset-files.txt"; then
-            printf 'Deterministic asset contains an unsafe path\n' >&2
+          grep -F -- 'FROM ${OPENCLAW_BASE_IMAGE}' Containerfile >/dev/null
+          if grep -F -- 'FROM docker.io/openclaw/openclaw:' Containerfile >/dev/null; then
+            echo 'Downstream must inherit the GHCR ephemeral testing image' >&2
             exit 1
           fi
 
@@ -126,7 +61,6 @@ jobs:
             printf 'Invalid image tag: %s\n' "$IMAGE_TAG" >&2
             exit 1
           }
-
           {
             printf 'tags<<EOF\n'
             printf '%s:%s\n' "$IMAGE_NAME" "$IMAGE_TAG"
@@ -146,7 +80,7 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build and publish tested image
+      - name: Build and publish inherited image
         uses: docker/build-push-action@v6
         with:
           context: .
@@ -157,8 +91,23 @@ jobs:
           tags: ${{ steps.metadata.outputs.tags }}
           build-args: |
             OPENCLAW_BASE_IMAGE=${{ env.OPENCLAW_BASE_IMAGE }}
-            OPENCLAW_VERSION=${{ env.OPENCLAW_VERSION }}
-            OPENCLAW_SOURCE_COMMIT=${{ env.OPENCLAW_SOURCE_COMMIT }}
-            OPENCLAW_DETERMINISTIC_RELEASE_TAG=${{ steps.deterministic.outputs.release_tag }}
-            OPENCLAW_DETERMINISTIC_ASSET=${{ steps.deterministic.outputs.release_asset }}
-            OPENCLAW_DETERMINISTIC_SHA256=${{ steps.deterministic.outputs.release_sha256 }}
+
+      - name: Verify published runtime
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          image="${IMAGE_NAME}:${{ inputs.image_tag }}"
+          docker pull "$image"
+          docker run --rm \
+            -e EXPECTED_OPENCLAW_VERSION \
+            --entrypoint bash "$image" -lc '
+            set -euo pipefail
+            test -x /usr/local/bin/openclaw-ephemeral.py
+            test -x /usr/local/bin/openclaw-ephemeral-yolo
+            test -f /root/.openclaw/extensions/note/openclaw.plugin.json
+            test "$(jq -r .version /app/package.json)" = "$EXPECTED_OPENCLAW_VERSION"
+          '
+          test "$(docker image inspect --format '{{json .Config.Entrypoint}}' "$image")" \
+            = '["tini","-s","--","/usr/local/bin/openclaw-ephemeral.py"]'
+          test "$(docker image inspect --format '{{json .Config.Cmd}}' "$image")" \
+            = '["run"]'
