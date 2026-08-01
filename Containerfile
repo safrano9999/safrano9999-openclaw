@@ -15,9 +15,9 @@ RUN test -n "${OPENCLAW_DETERMINISTIC_RELEASE_TAG}" \
  && test -n "${OPENCLAW_DETERMINISTIC_ASSET}" \
  && test -n "${OPENCLAW_DETERMINISTIC_SHA256}"
 
-LABEL org.opencontainers.image.title="openclaw-ephemeral-testing" \
+LABEL org.opencontainers.image.title="safrano9999-openclaw-testing" \
       org.opencontainers.image.description="OpenClaw Beta 5 testing lane with NOTE and a fresh environment-derived configuration at every start." \
-      org.opencontainers.image.source="https://github.com/safrano9999/openclaw-ephemeral-testing" \
+      org.opencontainers.image.source="https://github.com/safrano9999/safrano9999-openclaw-testing" \
       org.opencontainers.image.version="${OPENCLAW_VERSION}" \
       io.safrano9999.openclaw.version="${OPENCLAW_VERSION}" \
       io.safrano9999.openclaw-deterministic.release="${OPENCLAW_DETERMINISTIC_RELEASE_TAG}" \

@@ -1,4 +1,4 @@
-# openclaw-ephemeral-testing
+# safrano9999-openclaw-testing
 
 Separate testing lane for OpenClaw Beta 5. It does not replace or retag the
 stable `openclaw-ephemeral` image.
@@ -42,7 +42,7 @@ bypasses are not emitted.
 Target image:
 
 ```text
-docker.io/safrano9999/openclaw-ephemeral-testing:latest
+ghcr.io/safrano9999/safrano9999-openclaw-testing:latest
 ```
 
 Example:
@@ -51,7 +51,7 @@ Example:
 docker run --rm \
   -e OPENCLAW_GATEWAY_TOKEN='replace-with-a-secret' \
   -p 18789:18789 \
-  docker.io/safrano9999/openclaw-ephemeral-testing:latest
+  ghcr.io/safrano9999/safrano9999-openclaw-testing:latest
 ```
 
 ## Tests
