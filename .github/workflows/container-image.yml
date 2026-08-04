@@ -44,7 +44,7 @@ jobs:
           set -Eeuo pipefail
           grep -F -- "ARG OPENCLAW_BASE_IMAGE=${OPENCLAW_BASE_IMAGE}" Containerfile >/dev/null
           grep -F -- 'FROM ${OPENCLAW_BASE_IMAGE}' Containerfile >/dev/null
-          if grep -F -- 'FROM ghcr.io/openclaw/openclaw:' Containerfile >/dev/null; then
+          if grep -F -- 'FROM docker.io/openclaw/openclaw:' Containerfile >/dev/null; then
             echo 'Downstream must inherit the GHCR ephemeral testing image' >&2
             exit 1
           fi
