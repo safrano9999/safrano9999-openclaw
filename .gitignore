@@ -19,6 +19,7 @@ docker-compose.yml
 *.container
 /CONTAINER/
 /safrano9999/
+/safrano9999-examples/
 /tmp/
 /sqlite/
 *.bak
