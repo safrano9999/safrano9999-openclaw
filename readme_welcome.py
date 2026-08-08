@@ -32,7 +32,7 @@ README_DIR = Path(os.environ.get("SAFRANO9999_README_DIR", "/README"))
 LOCAL_REFERENCE = Path(__file__).resolve().with_name("ref.conf")
 REF_SOURCE = LOCAL_REFERENCE if LOCAL_REFERENCE.is_file() else Path("/opt/safrano9999/WELCOME/ref.conf")
 PAPER_SOURCE = Path(
-    "/opt/safrano9999/SCRIPTS/safrano9999/image/readme/paper.pdf"
+    os.environ.get("WELCOME_PAPER_SOURCE", "/usr/local/share/fedora44-ai/paper.pdf")
 )
 OUTPUT = README_DIR / "welcome.pdf"
 SECTIONS = ("Environment", "Configuration", "Container", "Build")
@@ -149,7 +149,7 @@ def build_pdf() -> Path:
         story,
         "Start here",
         "Read <b>/README/paper.pdf</b> first. It explains the SOT hierarchy: "
-        "shared behavior originates in SCRIPTS, application repositories own "
+        "shared behavior originates in its owning source of truth, application repositories own "
         "their domain code, and container repositories consume generated files "
         "and hardlinks rather than becoming a second source of truth.",
         pdf_styles,

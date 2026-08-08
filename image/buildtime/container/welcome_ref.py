@@ -10,10 +10,10 @@ from pathlib import Path
 
 ASSIGNMENT = re.compile(r"^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)=")
 SECTIONS = (
-    ("Environment", ("env*example",)),
-    ("Configuration", ("config*example",)),
-    ("Container", ("container*example", "config*.container")),
-    ("Build", ("*build*example",)),
+    ("Environment", ("env.example", "*.env_example")),
+    ("Configuration", ("config.conf_example", "*.config.conf_example")),
+    ("Container", ("container.example", "*.container_example")),
+    ("Build", ("build.conf",)),
 )
 
 

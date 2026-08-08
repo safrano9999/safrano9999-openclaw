@@ -35,7 +35,7 @@ webhook.
 
 | Mode | Status | What is provided |
 | --- | --- | --- |
-| Bare metal | Limited but supported for PDF generation | `welcome_ref.py` and `readme_welcome.py` can generate a local PDF. There is no standalone HTTP service or chat adapter. |
+| Bare metal | Limited but supported for PDF generation | `image/buildtime/container/welcome_ref.py` and `readme_welcome.py` can generate a local PDF. There is no standalone HTTP service or chat adapter. |
 | OpenClaw | Supported; primary integration | Commands, authenticated webhook, media response, and optional channel delivery. |
 | Hermes | Not included | No Hermes plugin, hook, or Hermes-specific entry point exists in this repository. |
 
@@ -63,7 +63,7 @@ Build a value-free reference from the example files belonging to a container or
 configuration checkout:
 
 ```bash
-python3 welcome_ref.py /path/to/configuration-root ./ref.conf
+python3 image/buildtime/container/welcome_ref.py /path/to/configuration-root ./ref.conf
 ```
 
 Generate the PDF into a writable local directory:
@@ -77,9 +77,8 @@ SAFRANO9999_README_DIR="$PWD/output" \
 The result is `output/welcome.pdf`. The architecture paper is optional in this
 mode because its canonical source path is image-specific.
 
-This direct mode is a document generator only. It does not install the included
-container-oriented systemd unit and does not provide `/start`, `/welcome`, or
-the webhook.
+This direct mode is a document generator only. It does not install container
+services and does not provide `/start`, `/welcome`, or the webhook.
 
 ## OpenClaw installation
 
@@ -100,12 +99,17 @@ openclaw gateway restart
 ```
 
 Before the first request, place a generated `ref.conf` in the plugin root. The
-safrano9999 container build prepares this file from its own example
-configuration. For a manual installation:
+generic image buildtime runner invokes WELCOME's owner hook for each cumulative
+image layer and prepares this file from that layer's example configuration. For
+a source-linked manual installation, generate it from the WELCOME checkout
+before linking the plugin:
 
 ```bash
-python3 welcome_ref.py /path/to/configuration-root ./ref.conf
+python3 image/buildtime/container/welcome_ref.py /path/to/configuration-root ./ref.conf
 ```
+
+The owner hook and its build helper belong to the container build context and
+are intentionally not included in `welcome-latest.zip`.
 
 The plugin creates `.venv` and installs its Python requirements on first use
 unless `autoSetupPython` is disabled.
@@ -183,14 +187,30 @@ also sends a title and the PDF through the configured OpenClaw channel adapter.
 
 ### Container systemd integration
 
-`systemd/safrano9999-welcome.service` is a oneshot image integration. It runs
-before `openclaw.service` and calls `/usr/local/bin/safrano9999-welcome`, a
-wrapper supplied by the container image rather than this repository. It is not
-a generic bare-metal unit.
+WELCOME no longer ships a repository-owned systemd unit. Container startup
+generates the welcome document through the central `START_INIT` flow after the
+runtime configuration is ready, so there is no separate Fedora 44 systemd
+asset for this repository.
+
+### Container buildtime integration
+
+`image/buildtime/container/run` is WELCOME's executable owner hook for the
+generic Fedora image buildtime contract. The runner supplies two required
+paths:
+
+- `FEDORA44_BUILDTIME_EXAMPLES_DIR` points to the current layer's cumulative,
+  value-free example files.
+- `FEDORA44_BUILDTIME_REPOSITORY_DIR` points to this repository in the image.
+
+The hook validates its owner path and writes `ref.conf` into that repository by
+calling `image/buildtime/container/welcome_ref.py`. It contains no layer
+selection or repository-name special case. Re-running it for a downstream
+layer replaces `ref.conf` with the reference generated from that layer's
+cumulative examples.
 
 ## Security and storage
 
-- `welcome_ref.py` stores variable names only; it never copies values into
+- `image/buildtime/container/welcome_ref.py` stores variable names only; it never copies values into
   `ref.conf`.
 - A `#secret` marker immediately before an assignment excludes that variable
   name from the reference.
@@ -213,9 +233,9 @@ a generic bare-metal unit.
 npm run check
 ```
 
-The check validates the OpenClaw adapter's JavaScript syntax and compiles the
-PDF generator. To exercise reference generation manually:
+The check validates the buildtime hook and OpenClaw adapter syntax and compiles
+the PDF generator. To exercise reference generation manually:
 
 ```bash
-python3 welcome_ref.py /path/to/configuration-root /tmp/welcome-ref.conf
+python3 image/buildtime/container/welcome_ref.py /path/to/configuration-root /tmp/welcome-ref.conf
 ```
