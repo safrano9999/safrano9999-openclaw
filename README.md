@@ -19,7 +19,7 @@ webhook.
 ## Features
 
 - Generates an A4 runtime map as `welcome.pdf`.
-- The welcome heading reads the running OS from `/etc/os-release` (for example, `Fedora45`). The configured container name remains unchanged in the runtime variable listing.
+- The PDF heading and chat response title read the running OS from `/etc/os-release` (for example, `Fedora45`). The configured container name remains unchanged in the runtime variable listing.
 - Groups known variables into Environment, Configuration, Container, and Build
   sections.
 - Excludes variable names marked `#secret` while building `ref.conf`.
@@ -156,7 +156,7 @@ The OpenClaw plugin accepts:
 
 | Runtime variable | Purpose |
 | --- | --- |
-| `CONTAINER_NAME` | Display name used in the PDF and response title; hostname is the fallback. |
+| `CONTAINER_NAME` | Instance name in the runtime variable listing; fallback title when OS metadata is unavailable. |
 | `SAFRANO9999_README_DIR` | Output directory for direct generation; defaults to `/README`. |
 
 The plugin itself expects the generated media at `/README/welcome.pdf`.

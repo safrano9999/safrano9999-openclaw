@@ -47,7 +47,14 @@ function readPluginConfig(ctx) {
 }
 
 function title() {
-  return `Welcome to ${readString(process.env.CONTAINER_NAME) ?? os.hostname()} by safrano9999`;
+  let name = readString(process.env.CONTAINER_NAME) ?? os.hostname();
+  try {
+    const release = fs.readFileSync("/etc/os-release", "utf8");
+    const value = (key) => release.match(new RegExp(`^${key}=["']?([^"'\\r\\n]+)["']?$`, "m"))?.[1];
+    name = value("ID") === "fedora" && value("VERSION_ID")
+      ? `Fedora${value("VERSION_ID")}` : value("PRETTY_NAME") ?? name;
+  } catch { /* Keep the instance name when OS metadata is unavailable. */ }
+  return `Welcome to ${name} by safrano9999`;
 }
 
 function run(command, args, cwd = pluginRoot) {
