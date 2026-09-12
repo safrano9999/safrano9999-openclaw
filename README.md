@@ -190,7 +190,7 @@ also sends a title and the PDF through the configured OpenClaw channel adapter.
 
 WELCOME no longer ships a repository-owned systemd unit. Container startup
 generates the welcome document through the central `START_INIT` flow after the
-runtime configuration is ready, so there is no separate Fedora 44 systemd
+runtime configuration is ready, so there is no separate Fedora 45 systemd
 asset for this repository.
 
 ### Container buildtime integration
@@ -199,9 +199,9 @@ asset for this repository.
 generic Fedora image buildtime contract. The runner supplies two required
 paths:
 
-- `FEDORA44_BUILDTIME_EXAMPLES_DIR` points to the current layer's cumulative,
+- `FEDORA_BUILDTIME_EXAMPLES_DIR` points to the current layer's cumulative,
   value-free example files.
-- `FEDORA44_BUILDTIME_REPOSITORY_DIR` points to this repository in the image.
+- `FEDORA_BUILDTIME_REPOSITORY_DIR` points to this repository in the image.
 
 The hook validates its owner path and writes `ref.conf` into that repository by
 calling `image/buildtime/container/welcome_ref.py`. It contains no layer

@@ -33,7 +33,7 @@ README_DIR = Path(os.environ.get("SAFRANO9999_README_DIR", "/README"))
 LOCAL_REFERENCE = Path(__file__).resolve().with_name("ref.conf")
 REF_SOURCE = LOCAL_REFERENCE if LOCAL_REFERENCE.is_file() else Path("/opt/safrano9999/WELCOME/ref.conf")
 PAPER_SOURCE = Path(
-    os.environ.get("WELCOME_PAPER_SOURCE", "/usr/local/share/fedora44-ai/paper.pdf")
+    os.environ.get("WELCOME_PAPER_SOURCE", "/usr/local/share/fedora45-ai/paper.pdf")
 )
 OUTPUT = README_DIR / "welcome.pdf"
 SECTIONS = ("Environment", "Configuration", "Container", "Build")
