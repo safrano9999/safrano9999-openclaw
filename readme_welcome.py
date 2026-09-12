@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import html
 import os
+import platform
 import re
 import shutil
 import socket
@@ -77,6 +78,16 @@ def runtime_name() -> str:
     return env.get("CONTAINER_NAME", "").strip() or socket.gethostname()
 
 
+def platform_name() -> str:
+    try:
+        release = platform.freedesktop_os_release()
+    except OSError:
+        return runtime_name()
+    if release.get("ID") == "fedora" and release.get("VERSION_ID"):
+        return f"Fedora{release['VERSION_ID']}"
+    return release.get("PRETTY_NAME") or runtime_name()
+
+
 def styles() -> dict[str, ParagraphStyle]:
     accent = HexColor("#9f1d2d")
     ink = HexColor("#20242a")
@@ -130,7 +141,7 @@ def build_pdf() -> Path:
         shutil.copy2(PAPER_SOURCE, paper_target)
 
     pdf_styles = styles()
-    name = runtime_name()
+    name = platform_name()
     doc = SimpleDocTemplate(
         str(OUTPUT), pagesize=A4, leftMargin=1.55 * cm, rightMargin=1.55 * cm,
         topMargin=1.45 * cm, bottomMargin=1.45 * cm,

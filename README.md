@@ -19,6 +19,7 @@ webhook.
 ## Features
 
 - Generates an A4 runtime map as `welcome.pdf`.
+- The welcome heading reads the running OS from `/etc/os-release` (for example, `Fedora45`). The configured container name remains unchanged in the runtime variable listing.
 - Groups known variables into Environment, Configuration, Container, and Build
   sections.
 - Excludes variable names marked `#secret` while building `ref.conf`.
