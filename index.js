@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { randomUUID } from "node:crypto";
 import { definePluginEntry } from "openclaw/plugin-sdk/plugin-entry";
 
 const pluginRoot = path.resolve(fileURLToPath(new URL(".", import.meta.url)));
@@ -81,7 +82,17 @@ async function python(api) {
 async function ensurePdf(api) {
   await run(await python(api), [helper]);
   if (!fs.existsSync(outputPath)) throw new Error(`WELCOME PDF missing: ${outputPath}`);
-  return outputPath;
+  const mediaDir = path.join(api.runtime.state.resolveStateDir(), "media", "welcome");
+  fs.mkdirSync(mediaDir, { recursive: true, mode: 0o700 });
+  const mediaPath = path.join(mediaDir, "welcome.pdf");
+  const temporary = path.join(mediaDir, `${randomUUID()}.tmp`);
+  try {
+    fs.copyFileSync(outputPath, temporary);
+    fs.renameSync(temporary, mediaPath);
+  } finally {
+    fs.rmSync(temporary, { force: true });
+  }
+  return mediaPath;
 }
 
 async function deliver(api, pdf) {
@@ -113,10 +124,11 @@ function sendJson(res, status, body) {
 }
 
 async function commandReply(api) {
+  const pdf = await ensurePdf(api);
   return {
     text: title(),
-    mediaUrl: await ensurePdf(api),
-    mediaLocalRoots: ["/README"],
+    mediaUrl: pdf,
+    mediaLocalRoots: [path.dirname(pdf)],
   };
 }
 

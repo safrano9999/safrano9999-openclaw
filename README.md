@@ -159,7 +159,9 @@ The OpenClaw plugin accepts:
 | `CONTAINER_NAME` | Instance name in the runtime variable listing; fallback title when OS metadata is unavailable. |
 | `SAFRANO9999_README_DIR` | Output directory for direct generation; defaults to `/README`. |
 
-The plugin itself expects the generated media at `/README/welcome.pdf`.
+The plugin generates `/README/welcome.pdf` and stages a copy at
+`<OpenClaw state directory>/media/welcome/welcome.pdf` for channel delivery.
+Both commands and the webhook use this managed media path.
 Container deployments should retain the default output path.
 
 ## Operations
