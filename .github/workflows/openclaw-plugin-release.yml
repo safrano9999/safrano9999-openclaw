@@ -16,19 +16,24 @@ concurrency:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+            plugin: nextcloud-fedora64-plugin-latest.zip
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+            plugin: nextcloud-fedora-arm64-plugin-latest.zip
+    runs-on: ${{ matrix.runner }}
     env:
       DOCKER_BUILD_RECORD_UPLOAD: "false"
     steps:
       - uses: actions/checkout@v4
-      - name: Purge old Actions artifacts
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: bash .github/scripts/purge-github-actions-artifacts.sh
       - uses: actions/setup-node@v4
         with:
-          node-version: "22"
+          node-version: "26"
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
@@ -49,7 +54,7 @@ jobs:
           [[ "$FEDORA_NEXTCLOUD_VERSION" =~ ^[0-9]+[.][0-9]+[.][0-9]+$ ]]
           [[ "$DEBIAN_NEXTCLOUD_VERSION" =~ ^[0-9]+[.][0-9]+[.][0-9]+$ ]]
           [[ "$DEBIAN_NEXTCLOUD_PACKAGE_VERSION" =~ ^[A-Za-z0-9.+:~_-]+$ ]]
-          [[ "$FEDORA_IMAGE" =~ ^[A-Za-z0-9./:_-]+$ ]]
+          [[ "$FEDORA_IMAGE" =~ ^[A-Za-z0-9./:@_-]+$ ]]
           [[ "$DEBIAN_IMAGE" =~ ^[A-Za-z0-9./:_-]+$ ]]
           {
             echo "fedora_version=$FEDORA_NEXTCLOUD_VERSION"
@@ -69,27 +74,29 @@ jobs:
           build-args: |
             NEXTCLOUD_VERSION=${{ steps.runtime.outputs.fedora_version }}
             FEDORA_IMAGE=${{ steps.runtime.outputs.fedora_image }}
+          platforms: linux/${{ matrix.arch }}
           outputs: type=local,dest=.runtime-dist/fedora45
       - name: Build Fedora plugin
         run: |
-          unzip -t .runtime-dist/fedora45/nextcloudcmd-fedora45-x86_64.zip
+          unzip -t .runtime-dist/fedora45/nextcloudcmd-fedora45-${{ matrix.arch }}.zip
           (
             cd .runtime-dist/fedora45
-            sha256sum -c nextcloudcmd-fedora45-x86_64.zip.sha256
+            sha256sum -c nextcloudcmd-fedora45-${{ matrix.arch }}.zip.sha256
           )
           rm -rf runtime
           mkdir -p runtime
-          unzip -q .runtime-dist/fedora45/nextcloudcmd-fedora45-x86_64.zip -d runtime
+          unzip -q .runtime-dist/fedora45/nextcloudcmd-fedora45-${{ matrix.arch }}.zip -d runtime
           test -x runtime/opt/nextcloudcmd/bin/nextcloudcmd
-          ZIP_NAME=nextcloud-fedora64-plugin-latest.zip \
+          ZIP_NAME=${{ matrix.plugin }} \
             bash .github/scripts/openclaw_plugin_zip.sh
-          unzip -tqq nextcloud-fedora64-plugin-latest.zip
-          unzip -Z1 nextcloud-fedora64-plugin-latest.zip |
+          unzip -tqq ${{ matrix.plugin }}
+          unzip -Z1 ${{ matrix.plugin }} |
             grep -Fx 'runtime/opt/nextcloudcmd/bin/nextcloudcmd'
-          test "$(stat -c %s nextcloud-fedora64-plugin-latest.zip)" -gt 1048576
-          sha256sum --check --status nextcloud-fedora64-plugin-latest.zip.sha256
+          test "$(stat -c %s ${{ matrix.plugin }})" -gt 1048576
+          sha256sum --check --status ${{ matrix.plugin }}.sha256
           rm -rf runtime .runtime-dist/fedora45
       - name: Build Debian runtime
+        if: matrix.arch == 'amd64'
         uses: docker/build-push-action@v6
         with:
           context: .github/scripts/runtime/debian12
@@ -103,6 +110,7 @@ jobs:
             DEBIAN_IMAGE=${{ steps.runtime.outputs.debian_image }}
           outputs: type=local,dest=.runtime-dist/debian12
       - name: Build Debian plugin
+        if: matrix.arch == 'amd64'
         run: |
           unzip -t .runtime-dist/debian12/nextcloudcmd-debian12-x86_64.zip
           (
@@ -121,6 +129,20 @@ jobs:
           test "$(stat -c %s nextcloud-debian64-plugin-latest.zip)" -gt 1048576
           sha256sum --check --status nextcloud-debian64-plugin-latest.zip.sha256
           rm -rf runtime .runtime-dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nextcloud-plugins-${{ matrix.arch }}
+          path: nextcloud-*-plugin-latest.zip*
+          if-no-files-found: error
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: nextcloud-plugins-*
+          merge-multiple: true
       - name: Publish tagged release
         if: startsWith(github.ref, 'refs/tags/')
         env:
@@ -133,7 +155,6 @@ jobs:
               --title "$GITHUB_REF_NAME" --notes "NEXTCLOUD OpenClaw plugin for Fedora 45 and Debian 12."
           fi
       - name: Publish latest alias
-        if: startsWith(github.ref, 'refs/tags/')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -144,9 +165,3 @@ jobs:
             gh release create latest nextcloud-*-plugin-latest.zip* --target "$GITHUB_SHA" \
               --title latest --notes "Latest NEXTCLOUD OpenClaw plugin."
           fi
-      - name: Purge Actions artifacts after run
-        if: always()
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: bash .github/scripts/purge-github-actions-artifacts.sh
