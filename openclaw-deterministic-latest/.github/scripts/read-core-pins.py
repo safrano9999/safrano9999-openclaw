@@ -81,8 +81,11 @@ def read_pins(core: Path, build: Path) -> dict[str, str]:
     if len(ephemeral) != 1:
         raise ValueError("Core has no exact Ephemeral source pin")
     releases = json.loads(subprocess.check_output([
-        "gh", "api", "repos/safrano9999/openclaw-deterministic-latest/releases?per_page=100",
+        "gh", "api", "--paginate", "--slurp", "repos/safrano9999/safrano9999-openclaw/releases?per_page=100",
     ], text=True))
+    namespace = "openclaw-deterministic-latest/"
+    releases = [dict(release, tag_name=release["tag_name"][len(namespace):])
+                for page in releases for release in page if release["tag_name"].startswith(namespace)]
     configured = re.findall(r"^OPENCLAW_DETERMINISTIC_RELEASE_TAG=(\d+\.\d+\.\d+-deterministic\.\d+)$", pins, re.M)
     if len(configured) != 1:
         raise ValueError("Missing or duplicate Deterministic release pin")

@@ -1,0 +1,58 @@
+# Source of truth: SCRIPTS/githubactions. Generated copies are overwritten.
+name: welcome · OpenClaw plugin
+
+on:
+  pull_request:
+    paths:
+      - "WELCOME/**"
+  push:
+    paths:
+      - "WELCOME/**"
+    branches:
+      - "**"
+    tags:
+      - "WELCOME/20*.*.*"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ startsWith(github.ref, 'refs/tags/WELCOME/20') && format('release-welcome-{0}', github.repository) || github.run_id }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+env:
+  ZIP_NAME: welcome-latest.zip
+
+defaults:
+  run:
+    working-directory: WELCOME
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Check plugin sources
+        run: bash scripts/check.sh
+      - name: Build plugin archive
+        run: bash .github/scripts/openclaw_plugin_zip.sh
+      - name: Publish release assets
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME}"
+          gh release view "$tag" >/dev/null 2>&1 \
+            && gh release upload "$tag" "$ZIP_NAME" "$ZIP_NAME.sha256" --clobber \
+            || gh release create "$tag" "$ZIP_NAME" "$ZIP_NAME.sha256" --title "$tag" --notes "WELCOME OpenClaw plugin."
+          gh release view "WELCOME/latest" >/dev/null 2>&1 \
+            && gh release upload "WELCOME/latest" "$ZIP_NAME" "$ZIP_NAME.sha256" --clobber \
+            || gh release create "WELCOME/latest" "$ZIP_NAME" "$ZIP_NAME.sha256" --target "$GITHUB_SHA" --title latest --notes "Latest WELCOME OpenClaw plugin."

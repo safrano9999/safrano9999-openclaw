@@ -44,8 +44,8 @@ repository is required for the release page and downloads.
 The [latest release](https://github.com/safrano9999/DAILYNEWS/releases/latest)
 contains:
 
-- [`dailynews-latest.zip`](https://github.com/safrano9999/DAILYNEWS/releases/download/latest/dailynews-latest.zip)
-  · [SHA-256](https://github.com/safrano9999/DAILYNEWS/releases/download/latest/dailynews-latest.zip.sha256)
+- [`dailynews-latest.zip`](https://github.com/safrano9999/safrano9999-openclaw/releases/download/DAILYNEWS%2Flatest/dailynews-latest.zip)
+  · [SHA-256](https://github.com/safrano9999/safrano9999-openclaw/releases/download/DAILYNEWS%2Flatest/dailynews-latest.zip.sha256)
 
 This ZIP is assembled and validated as an **OpenClaw plugin package**. For
 bare-metal use, clone the source repository instead.

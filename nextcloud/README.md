@@ -46,11 +46,11 @@ The [latest release](https://github.com/safrano9999/NEXTCLOUD/releases/latest)
 contains two x86-64 OpenClaw packages:
 
 - **Fedora 45:**
-  [`nextcloud-fedora64-plugin-latest.zip`](https://github.com/safrano9999/NEXTCLOUD/releases/download/latest/nextcloud-fedora64-plugin-latest.zip)
-  · [SHA-256](https://github.com/safrano9999/NEXTCLOUD/releases/download/latest/nextcloud-fedora64-plugin-latest.zip.sha256)
+  [`nextcloud-fedora64-plugin-latest.zip`](https://github.com/safrano9999/safrano9999-openclaw/releases/download/safrano9999-openclaw-nextcloud%2Flatest/nextcloud-fedora64-plugin-latest.zip)
+  · [SHA-256](https://github.com/safrano9999/safrano9999-openclaw/releases/download/safrano9999-openclaw-nextcloud%2Flatest/nextcloud-fedora64-plugin-latest.zip.sha256)
 - **Debian 12:**
-  [`nextcloud-debian64-plugin-latest.zip`](https://github.com/safrano9999/NEXTCLOUD/releases/download/latest/nextcloud-debian64-plugin-latest.zip)
-  · [SHA-256](https://github.com/safrano9999/NEXTCLOUD/releases/download/latest/nextcloud-debian64-plugin-latest.zip.sha256)
+  [`nextcloud-debian64-plugin-latest.zip`](https://github.com/safrano9999/safrano9999-openclaw/releases/download/safrano9999-openclaw-nextcloud%2Flatest/nextcloud-debian64-plugin-latest.zip)
+  · [SHA-256](https://github.com/safrano9999/safrano9999-openclaw/releases/download/safrano9999-openclaw-nextcloud%2Flatest/nextcloud-debian64-plugin-latest.zip.sha256)
 
 The Fedora package pins the CLI source to **33.0.7** on Fedora 45. The Debian
 package pins the Bookworm CLI package to **3.7.3-1+deb12u2** on Debian 12.
@@ -122,10 +122,10 @@ Choose exactly one runtime archive.
 ```bash
 curl -fL \
   -o nextcloud-fedora64-plugin-latest.zip \
-  https://github.com/safrano9999/NEXTCLOUD/releases/download/latest/nextcloud-fedora64-plugin-latest.zip
+  https://github.com/safrano9999/safrano9999-openclaw/releases/download/safrano9999-openclaw-nextcloud%2Flatest/nextcloud-fedora64-plugin-latest.zip
 curl -fL \
   -o nextcloud-fedora64-plugin-latest.zip.sha256 \
-  https://github.com/safrano9999/NEXTCLOUD/releases/download/latest/nextcloud-fedora64-plugin-latest.zip.sha256
+  https://github.com/safrano9999/safrano9999-openclaw/releases/download/safrano9999-openclaw-nextcloud%2Flatest/nextcloud-fedora64-plugin-latest.zip.sha256
 sha256sum -c nextcloud-fedora64-plugin-latest.zip.sha256
 openclaw plugins install ./nextcloud-fedora64-plugin-latest.zip \
   --force \
@@ -138,10 +138,10 @@ openclaw gateway restart
 ```bash
 curl -fL \
   -o nextcloud-debian64-plugin-latest.zip \
-  https://github.com/safrano9999/NEXTCLOUD/releases/download/latest/nextcloud-debian64-plugin-latest.zip
+  https://github.com/safrano9999/safrano9999-openclaw/releases/download/safrano9999-openclaw-nextcloud%2Flatest/nextcloud-debian64-plugin-latest.zip
 curl -fL \
   -o nextcloud-debian64-plugin-latest.zip.sha256 \
-  https://github.com/safrano9999/NEXTCLOUD/releases/download/latest/nextcloud-debian64-plugin-latest.zip.sha256
+  https://github.com/safrano9999/safrano9999-openclaw/releases/download/safrano9999-openclaw-nextcloud%2Flatest/nextcloud-debian64-plugin-latest.zip.sha256
 sha256sum -c nextcloud-debian64-plugin-latest.zip.sha256
 openclaw plugins install ./nextcloud-debian64-plugin-latest.zip \
   --force \

@@ -6,7 +6,7 @@ set -euo pipefail
 : "${OPENCLAW_STATE_DIR:?OPENCLAW_STATE_DIR is required}"
 
 asset=note-latest.zip
-release_url="https://github.com/safrano9999/NOTE/releases/download/${NOTE_RELEASE_TAG}"
+release_url="https://github.com/safrano9999/safrano9999-openclaw/releases/download/safrano9999-openclaw-note%2F${NOTE_RELEASE_TAG}"
 temporary="$(mktemp -d)"
 trap 'rm -rf "$temporary"' EXIT
 

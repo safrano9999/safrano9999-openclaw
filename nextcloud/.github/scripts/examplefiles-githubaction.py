@@ -22,15 +22,8 @@ EXAMPLE_PATTERNS = (
 
 
 def main() -> None:
-    result = subprocess.run(
-        ["git", "rev-parse", "--show-toplevel"],
-        check=True,
-        text=True,
-        stdout=subprocess.PIPE,
-    )
-    repository = Path(result.stdout.strip()).resolve()
-    github_repository = os.environ.get("GITHUB_REPOSITORY", "")
-    repository_name = github_repository.rsplit("/", 1)[-1] or repository.name
+    repository = Path(__file__).resolve().parents[2]
+    repository_name = "NEXTCLOUD"
     output = repository / f"{repository_name}-examplefiles.zip"
 
     tracked = subprocess.run(

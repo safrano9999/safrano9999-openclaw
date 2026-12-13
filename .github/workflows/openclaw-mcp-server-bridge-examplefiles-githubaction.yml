@@ -1,0 +1,63 @@
+# Source of truth: SCRIPTS/githubactions. Generated copies are overwritten.
+name: openclaw-mcp-server-bridge · Example files release
+
+on:
+  push:
+    branches:
+      - "**"
+    paths:
+      - "openclaw-mcp-server-bridge/**/*example*"
+      - "openclaw-mcp-server-bridge/**/config*.container"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: examples-openclaw-mcp-server-bridge
+  cancel-in-progress: false
+
+defaults:
+  run:
+    working-directory: openclaw-mcp-server-bridge
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Build example-files archive
+        run: python3 .github/scripts/examplefiles-githubaction.py
+
+      - name: Publish latest release asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repository="openclaw-mcp-server-bridge"
+          asset="${repository}-examplefiles.zip"
+          if [[ ! -f "$asset" ]]; then
+            if gh release view "openclaw-mcp-server-bridge/latest" >/dev/null 2>&1 &&
+              gh release view "openclaw-mcp-server-bridge/latest" --json assets --jq '.assets[].name' |
+                grep -Fxq "$asset"; then
+              gh release delete-asset "openclaw-mcp-server-bridge/latest" "$asset" --yes
+            fi
+            echo "No configuration example files; skipping release asset."
+            exit 0
+          fi
+          if gh release view "openclaw-mcp-server-bridge/latest" >/dev/null 2>&1; then
+            gh release upload "openclaw-mcp-server-bridge/latest" "$asset" --clobber
+          else
+            gh release create "openclaw-mcp-server-bridge/latest" "$asset" \
+              --target "$GITHUB_SHA" \
+              --title latest \
+              --notes "Latest example files for ${repository}."
+          fi

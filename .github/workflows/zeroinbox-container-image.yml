@@ -1,0 +1,44 @@
+# Source of truth: SCRIPTS/githubactions. Generated copies are overwritten.
+name: zeroinbox · ZEROINBOX container image
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "ZEROINBOX/**"
+    branches:
+      - main
+    tags:
+      - "ZEROINBOX/20*.*.*"
+
+permissions:
+  contents: read
+  packages: write
+
+defaults:
+  run:
+    working-directory: ZEROINBOX
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and publish
+        uses: docker/build-push-action@v6
+        with:
+          context: ZEROINBOX
+          file: ZEROINBOX/Containerfile
+          push: true
+          tags: |
+            ghcr.io/safrano9999/zeroinbox:latest
+            ghcr.io/safrano9999/zeroinbox:${{ github.sha }}

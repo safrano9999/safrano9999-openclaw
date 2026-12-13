@@ -19,8 +19,8 @@ This is a private repository. An authorized GitHub login is required to view
 the release page or download its assets.
 
 - [Latest release](https://github.com/safrano9999/ZEROINBOX/releases/latest)
-- [OpenClaw plugin ZIP: `zeroinbox-latest.zip`](https://github.com/safrano9999/ZEROINBOX/releases/download/latest/zeroinbox-latest.zip)
-  · [SHA-256](https://github.com/safrano9999/ZEROINBOX/releases/download/latest/zeroinbox-latest.zip.sha256)
+- [OpenClaw plugin ZIP: `zeroinbox-latest.zip`](https://github.com/safrano9999/safrano9999-openclaw/releases/download/ZEROINBOX%2Flatest/zeroinbox-latest.zip)
+  · [SHA-256](https://github.com/safrano9999/safrano9999-openclaw/releases/download/ZEROINBOX%2Flatest/zeroinbox-latest.zip.sha256)
 
 The ZIP is an OpenClaw plugin package, not a generic bare-metal installer.
 Use a source checkout for bare-metal operation. Generated ZIP files are release

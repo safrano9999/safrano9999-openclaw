@@ -1,0 +1,63 @@
+# Source of truth: SCRIPTS/githubactions. Generated copies are overwritten.
+name: dailynews · Example files release
+
+on:
+  push:
+    branches:
+      - "**"
+    paths:
+      - "DAILYNEWS/**/*example*"
+      - "DAILYNEWS/**/config*.container"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: examples-dailynews
+  cancel-in-progress: false
+
+defaults:
+  run:
+    working-directory: DAILYNEWS
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Build example-files archive
+        run: python3 .github/scripts/examplefiles-githubaction.py
+
+      - name: Publish latest release asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repository="DAILYNEWS"
+          asset="${repository}-examplefiles.zip"
+          if [[ ! -f "$asset" ]]; then
+            if gh release view "DAILYNEWS/latest" >/dev/null 2>&1 &&
+              gh release view "DAILYNEWS/latest" --json assets --jq '.assets[].name' |
+                grep -Fxq "$asset"; then
+              gh release delete-asset "DAILYNEWS/latest" "$asset" --yes
+            fi
+            echo "No configuration example files; skipping release asset."
+            exit 0
+          fi
+          if gh release view "DAILYNEWS/latest" >/dev/null 2>&1; then
+            gh release upload "DAILYNEWS/latest" "$asset" --clobber
+          else
+            gh release create "DAILYNEWS/latest" "$asset" \
+              --target "$GITHUB_SHA" \
+              --title latest \
+              --notes "Latest example files for ${repository}."
+          fi

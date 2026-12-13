@@ -1,0 +1,63 @@
+# Source of truth: SCRIPTS/githubactions. Generated copies are overwritten.
+name: openclaw-ephemeral · Example files release
+
+on:
+  push:
+    branches:
+      - "**"
+    paths:
+      - "openclaw-ephemeral/**/*example*"
+      - "openclaw-ephemeral/**/config*.container"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: examples-openclaw-ephemeral
+  cancel-in-progress: false
+
+defaults:
+  run:
+    working-directory: openclaw-ephemeral
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Build example-files archive
+        run: python3 .github/scripts/examplefiles-githubaction.py
+
+      - name: Publish latest release asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repository="openclaw-ephemeral"
+          asset="${repository}-examplefiles.zip"
+          if [[ ! -f "$asset" ]]; then
+            if gh release view "openclaw-ephemeral/latest" >/dev/null 2>&1 &&
+              gh release view "openclaw-ephemeral/latest" --json assets --jq '.assets[].name' |
+                grep -Fxq "$asset"; then
+              gh release delete-asset "openclaw-ephemeral/latest" "$asset" --yes
+            fi
+            echo "No configuration example files; skipping release asset."
+            exit 0
+          fi
+          if gh release view "openclaw-ephemeral/latest" >/dev/null 2>&1; then
+            gh release upload "openclaw-ephemeral/latest" "$asset" --clobber
+          else
+            gh release create "openclaw-ephemeral/latest" "$asset" \
+              --target "$GITHUB_SHA" \
+              --title latest \
+              --notes "Latest example files for ${repository}."
+          fi

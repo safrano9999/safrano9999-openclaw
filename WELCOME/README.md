@@ -43,8 +43,8 @@ webhook.
 ## Releases
 
 - [Latest release](https://github.com/safrano9999/WELCOME/releases/latest)
-- [Download `welcome-latest.zip`](https://github.com/safrano9999/WELCOME/releases/download/latest/welcome-latest.zip)
-  · [SHA-256](https://github.com/safrano9999/WELCOME/releases/download/latest/welcome-latest.zip.sha256)
+- [Download `welcome-latest.zip`](https://github.com/safrano9999/safrano9999-openclaw/releases/download/WELCOME%2Flatest/welcome-latest.zip)
+  · [SHA-256](https://github.com/safrano9999/safrano9999-openclaw/releases/download/WELCOME%2Flatest/welcome-latest.zip.sha256)
 
 The ZIP is an **OpenClaw plugin package**, not a generic bare-metal installer.
 Bare-metal PDF generation uses a source checkout. WELCOME is a private

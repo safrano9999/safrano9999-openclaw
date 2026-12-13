@@ -37,8 +37,8 @@ point can also be used directly.
 ## Releases
 
 - [Latest release](https://github.com/safrano9999/NOTE/releases/latest)
-- [Download `note-latest.zip`](https://github.com/safrano9999/NOTE/releases/download/latest/note-latest.zip)
-  · [SHA-256](https://github.com/safrano9999/NOTE/releases/download/latest/note-latest.zip.sha256)
+- [Download `note-latest.zip`](https://github.com/safrano9999/safrano9999-openclaw/releases/download/safrano9999-openclaw-note%2Flatest/note-latest.zip)
+  · [SHA-256](https://github.com/safrano9999/safrano9999-openclaw/releases/download/safrano9999-openclaw-note%2Flatest/note-latest.zip.sha256)
 
 The ZIP is an **OpenClaw plugin archive**. It is produced by GitHub Actions from
 a tagged source revision and is not a generic application bundle. Bare-metal
@@ -97,10 +97,10 @@ OpenClaw plugin API and gateway version `2026.6.10` or newer are required.
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 curl -fsSL \
-  https://github.com/safrano9999/NOTE/releases/download/latest/note-latest.zip \
+  https://github.com/safrano9999/safrano9999-openclaw/releases/download/safrano9999-openclaw-note%2Flatest/note-latest.zip \
   -o "$tmp/note-latest.zip"
 curl -fsSL \
-  https://github.com/safrano9999/NOTE/releases/download/latest/note-latest.zip.sha256 \
+  https://github.com/safrano9999/safrano9999-openclaw/releases/download/safrano9999-openclaw-note%2Flatest/note-latest.zip.sha256 \
   -o "$tmp/note-latest.zip.sha256"
 (cd "$tmp" && sha256sum -c note-latest.zip.sha256)
 openclaw plugins install --force --dangerously-force-unsafe-install \
