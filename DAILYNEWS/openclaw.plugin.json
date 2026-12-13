@@ -1,0 +1,83 @@
+{
+  "id": "dailynews",
+  "name": "Dailynews",
+  "description": "Generates a Dailynews PDF and returns it as an OpenClaw attachment.",
+  "skills": [
+    "skills"
+  ],
+  "contracts": {
+    "tools": [
+      "dailynews_run"
+    ]
+  },
+  "activation": {
+    "onStartup": true
+  },
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "outputDirName": {
+        "type": "string",
+        "default": "DAILYNEWS",
+        "description": "Workspace-relative directory for generated PDFs."
+      },
+      "pythonPath": {
+        "type": "string",
+        "description": "Optional Python interpreter path."
+      },
+      "configPath": {
+        "type": "string",
+        "description": "Optional Dailynews config.json path."
+      },
+      "autoSetupPython": {
+        "type": "boolean",
+        "default": true,
+        "description": "Create .venv and install Python requirements on first run."
+      },
+      "webhook": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "Plugin-owned webhook that generates Dailynews in the main agent workspace.",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "default": true
+          },
+          "path": {
+            "type": "string",
+            "default": "/plugins/dailynews"
+          },
+          "agentId": {
+            "type": "string",
+            "default": "main",
+            "description": "Agent whose workspace receives the generated PDF."
+          },
+          "workspaceDir": {
+            "type": "string",
+            "description": "Explicit workspace override for the webhook."
+          }
+        }
+      },
+      "delivery": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "Optional outbound destination used by the webhook.",
+        "properties": {
+          "channel": {
+            "type": "string",
+            "default": "telegram"
+          },
+          "target": {
+            "type": "string",
+            "description": "Telegram chat id or another channel-specific destination."
+          },
+          "accountId": {
+            "type": "string",
+            "description": "Optional channel account id."
+          }
+        }
+      }
+    }
+  }
+}
