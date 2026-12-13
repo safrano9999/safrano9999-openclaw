@@ -1,0 +1,10 @@
+.env
+.venv/
+.tag
+LOGS/
+certs/
+__pycache__/
+*.pyc
+nextcloud-*-plugin-latest.zip
+nextcloud-*-plugin-latest.zip.sha256
+/.runtime-dist/
