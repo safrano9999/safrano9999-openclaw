@@ -1,0 +1,64 @@
+# The runtime base deliberately stays fixed across openclaw-ephemeral releases.
+FROM ghcr.io/openclaw/openclaw:2026.9.2
+
+ARG OPENCLAW_VERSION=2026.9.2
+ARG NOTE_RELEASE_TAG=2026.7.36
+ARG NOTE_RELEASE_SHA256=2d3a4bff771e9dd85b6d39c0a1bb63dd68f99f65d73c6d2caae29eb65a6ba26b
+
+LABEL org.opencontainers.image.title="openclaw-ephemeral" \
+      org.opencontainers.image.description="OpenClaw with NOTE and a fresh environment-derived configuration at every start." \
+      org.opencontainers.image.source="https://github.com/f24sales/openclaw-ephemeral" \
+      org.opencontainers.image.version="${OPENCLAW_VERSION}" \
+      io.safrano9999.openclaw.version="${OPENCLAW_VERSION}" \
+      io.safrano9999.note.release="${NOTE_RELEASE_TAG}"
+
+USER root
+ENV DEBIAN_FRONTEND=noninteractive
+
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates curl python3 \
+ && rm -rf /var/lib/apt/lists/*
+
+ENV HOME=/root \
+    OPENCLAW_CONFIG_DIR=/root/.openclaw \
+    OPENCLAW_CONFIG=/root/.openclaw/openclaw.json \
+    OPENCLAW_GATEWAY_PORT=18789 \
+    OPENCLAW_DISABLE_BONJOUR=1 \
+    PYTHONPATH=/usr/local/lib/openclaw-ephemeral \
+    PYTHONUNBUFFERED=1
+
+RUN install -d -o root -g root -m 0700 "${OPENCLAW_CONFIG_DIR}"
+
+COPY container/build/install-note-release.sh /usr/local/lib/openclaw-ephemeral/install-note-release.sh
+RUN chmod 0755 /usr/local/lib/openclaw-ephemeral/install-note-release.sh
+
+RUN NOTE_RELEASE_TAG="${NOTE_RELEASE_TAG}" \
+    NOTE_RELEASE_SHA256="${NOTE_RELEASE_SHA256}" \
+    /usr/local/lib/openclaw-ephemeral/install-note-release.sh \
+ && python3 - <<'PY'
+from pathlib import Path
+
+root = Path("/root/.openclaw")
+for path in root.glob("openclaw.json*"):
+    if path.is_file() or path.is_symlink():
+        path.unlink()
+PY
+
+USER root
+COPY openclaw_ephemeral/ /usr/local/lib/openclaw-ephemeral/openclaw_ephemeral/
+COPY openclaw-ephemeral.py /usr/local/bin/openclaw-ephemeral.py
+COPY container/runtime/yolo.sh /usr/local/bin/openclaw-ephemeral-yolo
+RUN chmod 0755 /usr/local/bin/openclaw-ephemeral.py /usr/local/bin/openclaw-ephemeral-yolo \
+ && chown -R root:root /usr/local/lib/openclaw-ephemeral \
+      /usr/local/bin/openclaw-ephemeral.py /usr/local/bin/openclaw-ephemeral-yolo
+
+USER root
+WORKDIR /app
+EXPOSE 18789
+STOPSIGNAL SIGTERM
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=45s --retries=5 \
+  CMD curl -fsS "http://127.0.0.1:${OPENCLAW_GATEWAY_PORT}/healthz" >/dev/null || exit 1
+
+ENTRYPOINT ["tini", "-s", "--", "/usr/local/bin/openclaw-ephemeral.py"]
+CMD ["run"]
