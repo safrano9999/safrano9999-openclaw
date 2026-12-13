@@ -1,0 +1,127 @@
+# Source of truth: SCRIPTS/githubactions. Generated copies are overwritten.
+name: safrano9999-openclaw-testing build_image
+run-name: ${{ inputs.monitor_id != '' && format('{0} [monitor:{1}:{2}]', github.workflow, inputs.monitor_id, inputs.monitor_final) || github.workflow }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      image_tag:
+        description: GHCR image tag in addition to latest
+        required: true
+        default: 2026.7.2-beta.5
+        type: string
+      push_latest:
+        description: Also publish safrano9999-openclaw-testing:latest
+        required: true
+        default: true
+        type: boolean
+      monitor_id:
+        description: Optional event-monitor correlation id
+        required: false
+        default: ""
+        type: string
+      monitor_final:
+        description: This run is the final monitored cascade stage
+        required: true
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: safrano9999-openclaw-testing-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  IMAGE_NAME: ghcr.io/safrano9999/safrano9999-openclaw-testing
+  OPENCLAW_BASE_IMAGE: ghcr.io/safrano9999/openclaw-ephemeral-testing:latest
+  EXPECTED_OPENCLAW_VERSION: 2026.7.2-beta.5
+
+jobs:
+  build-publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out testing image source
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Validate inherited-image contract
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          grep -F -- "ARG OPENCLAW_BASE_IMAGE=${OPENCLAW_BASE_IMAGE}" Containerfile >/dev/null
+          grep -F -- 'FROM ${OPENCLAW_BASE_IMAGE}' Containerfile >/dev/null
+          if grep -F -- 'FROM docker.io/openclaw/openclaw:' Containerfile >/dev/null; then
+            echo 'Downstream must inherit the GHCR ephemeral testing image' >&2
+            exit 1
+          fi
+
+      - name: Resolve GHCR tags
+        id: metadata
+        shell: bash
+        env:
+          IMAGE_TAG: ${{ inputs.image_tag }}
+          PUSH_LATEST: ${{ inputs.push_latest }}
+        run: |
+          set -Eeuo pipefail
+          [[ "$IMAGE_TAG" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]] || {
+            printf 'Invalid image tag: %s\n' "$IMAGE_TAG" >&2
+            exit 1
+          }
+          {
+            printf 'tags<<EOF\n'
+            printf '%s:%s\n' "$IMAGE_NAME" "$IMAGE_TAG"
+            if [[ "$PUSH_LATEST" == "true" ]]; then
+              printf '%s:latest\n' "$IMAGE_NAME"
+            fi
+            printf 'EOF\n'
+          } >>"$GITHUB_OUTPUT"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and publish inherited image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Containerfile
+          pull: true
+          no-cache: true
+          push: true
+          tags: ${{ steps.metadata.outputs.tags }}
+          build-args: |
+            OPENCLAW_BASE_IMAGE=${{ env.OPENCLAW_BASE_IMAGE }}
+
+      - name: Verify published runtime
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          image="${IMAGE_NAME}:${{ inputs.image_tag }}"
+          docker pull "$image"
+          actual_version="$(
+            docker run --rm --entrypoint node "$image" \
+              -p "require('/app/package.json').version"
+          )"
+          test "$actual_version" = "$EXPECTED_OPENCLAW_VERSION"
+          docker run --rm \
+            --entrypoint bash "$image" -lc '
+            set -euo pipefail
+            test -x /usr/local/bin/openclaw-ephemeral.py
+            test -x /usr/local/bin/openclaw-ephemeral-yolo
+            test -f /root/.openclaw/extensions/note/openclaw.plugin.json
+          '
+          test "$(docker image inspect --format '{{json .Config.Entrypoint}}' "$image")" \
+            = '["tini","-s","--","/usr/local/bin/openclaw-ephemeral.py"]'
+          test "$(docker image inspect --format '{{json .Config.Cmd}}' "$image")" \
+            = '["run"]'

@@ -1,0 +1,5 @@
+#default-preset: ghcr.io/safrano9999/openclaw-ephemeral-testing:latest
+OPENCLAW_BASE_IMAGE=ghcr.io/safrano9999/openclaw-ephemeral-testing:latest
+
+#default-preset: ghcr.io/safrano9999/safrano9999-openclaw-testing:latest
+SAFRANO9999_OPENCLAW_TESTING_IMAGE=ghcr.io/safrano9999/safrano9999-openclaw-testing:latest
