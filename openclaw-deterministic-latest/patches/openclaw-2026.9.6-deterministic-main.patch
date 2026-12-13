@@ -1,0 +1,2994 @@
+diff --git a/scripts/lib/vitest-worker-compiler.mts b/scripts/lib/vitest-worker-compiler.mts
+index 23fd9938..cdaad54a 100644
+--- a/scripts/lib/vitest-worker-compiler.mts
++++ b/scripts/lib/vitest-worker-compiler.mts
+@@ -351,6 +351,12 @@ async function writeVitestWorkerManifest(
+   const buildInfo = `${JSON.stringify(resolveBuildInfo({ rootDir: root }), null, 2)}\n`;
+   fs.writeFileSync(path.join(outDir, "build-info.json"), buildInfo, restored ? {} : { flag: "wx" });
+   outputs["build-info.json"] = hashVitestWorkerArtifact(buildInfo);
++  // Compiled subprocesses share the same operator-replaceable reply asset as dist builds.
++  const repliesSource = path.join(root, "src/agents/deterministic-gateway-replies.txt");
++  const replies = fs.readFileSync(repliesSource);
++  inputs[repliesSource] ??= hashVitestWorkerArtifact(replies);
++  fs.writeFileSync(path.join(outDir, "deterministic-gateway-replies.txt"), replies, { flag: "wx" });
++  outputs["deterministic-gateway-replies.txt"] = hashVitestWorkerArtifact(replies);
+   const sortedInputs = Object.fromEntries(
+     Object.entries(inputs).toSorted(([a], [b]) => a.localeCompare(b)),
+   );
+diff --git a/scripts/runtime-postbuild.mts b/scripts/runtime-postbuild.mts
+index 534b8853..a8e6875a 100644
+--- a/scripts/runtime-postbuild.mts
++++ b/scripts/runtime-postbuild.mts
+@@ -784,6 +784,12 @@ export function runRuntimePostBuild(params: RuntimePostBuildParams = {}) {
+   runPhase("bundled plugin metadata", () => copyBundledPluginMetadata(phaseParams));
+   runPhase("bundled hook metadata", () => copyHookMetadata(phaseParams));
+   runPhase("official channel catalog", () => writeOfficialChannelCatalog(phaseParams));
++  runPhase("deterministic gateway reply", () => {
++    fsImpl.copyFileSync(
++      path.join(rootDir, "src/agents/deterministic-gateway-replies.txt"),
++      path.join(rootDir, "dist/deterministic-gateway-replies.txt"),
++    );
++  });
+   runPhase("export HTML assets", () => copyExportHtmlTemplates(phaseParams));
+   runPhase("bundled plugin runtime overlay", () => stageBundledPluginRuntime(phaseParams));
+   runPhase("static extension assets", () => {
+diff --git a/src/agents/deterministic-gateway-model.test.ts b/src/agents/deterministic-gateway-model.test.ts
+new file mode 100644
+index 00000000..a7c02965
+--- /dev/null
++++ b/src/agents/deterministic-gateway-model.test.ts
+@@ -0,0 +1,22 @@
++import { describe, expect, it } from "vitest";
++import {
++  DETERMINISTIC_GATEWAY_REPLY,
++  isDeterministicGatewayModel,
++  isDeterministicNoteModel,
++} from "./deterministic-gateway-model.js";
++
++describe("deterministic gateway models", () => {
++  it("accepts dummy/dummy and dummy/note", () => {
++    expect(isDeterministicGatewayModel("dummy", "dummy")).toBe(true);
++    expect(isDeterministicGatewayModel("dummy", "note")).toBe(true);
++    expect(isDeterministicGatewayModel("dummy", "other")).toBe(false);
++  });
++
++  it("loads the dummy response and identifies the NOTE model", () => {
++    expect(DETERMINISTIC_GATEWAY_REPLY).toBe(
++      "Not a valid command. Use /tools to see available commands.",
++    );
++    expect(isDeterministicNoteModel("dummy", "note")).toBe(true);
++    expect(isDeterministicNoteModel("dummy", "dummy")).toBe(false);
++  });
++});
+diff --git a/src/agents/deterministic-gateway-model.ts b/src/agents/deterministic-gateway-model.ts
+new file mode 100644
+index 00000000..8ce4c5c8
+--- /dev/null
++++ b/src/agents/deterministic-gateway-model.ts
+@@ -0,0 +1,26 @@
++import fs from "node:fs";
++import { fileURLToPath } from "node:url";
++
++const repliesPath = fileURLToPath(new URL("./deterministic-gateway-replies.txt", import.meta.url));
++const gatewayReply = fs.readFileSync(repliesPath, "utf8").trim();
++if (!gatewayReply) throw new Error(`Invalid deterministic replies file: ${repliesPath}`);
++
++export const DETERMINISTIC_GATEWAY_PROVIDER = "dummy";
++export const DETERMINISTIC_GATEWAY_MODEL = "dummy";
++export const DETERMINISTIC_GATEWAY_MODEL_REF = `${DETERMINISTIC_GATEWAY_PROVIDER}/${DETERMINISTIC_GATEWAY_MODEL}`;
++export const DETERMINISTIC_NOTE_MODEL = "note";
++export const DETERMINISTIC_NOTE_MODEL_REF = `${DETERMINISTIC_GATEWAY_PROVIDER}/${DETERMINISTIC_NOTE_MODEL}`;
++export const DETERMINISTIC_GATEWAY_REPLY = gatewayReply;
++export function isDeterministicGatewayModel(provider: string, model: string): boolean {
++  return (
++    provider.trim().toLowerCase() === DETERMINISTIC_GATEWAY_PROVIDER &&
++    [DETERMINISTIC_GATEWAY_MODEL, DETERMINISTIC_NOTE_MODEL].includes(model.trim().toLowerCase())
++  );
++}
++
++export function isDeterministicNoteModel(provider: string, model: string): boolean {
++  return (
++    provider.trim().toLowerCase() === DETERMINISTIC_GATEWAY_PROVIDER &&
++    model.trim().toLowerCase() === DETERMINISTIC_NOTE_MODEL
++  );
++}
+diff --git a/src/agents/deterministic-gateway-replies.txt b/src/agents/deterministic-gateway-replies.txt
+new file mode 100644
+index 00000000..75bfe8c6
+--- /dev/null
++++ b/src/agents/deterministic-gateway-replies.txt
+@@ -0,0 +1 @@
++Not a valid command. Use /tools to see available commands.
+diff --git a/src/agents/embedded-agent-runner/run.before-agent-reply-cron.test-support.ts b/src/agents/embedded-agent-runner/run.before-agent-reply-cron.test-support.ts
+index 405f35b3..e606b96e 100644
+--- a/src/agents/embedded-agent-runner/run.before-agent-reply-cron.test-support.ts
++++ b/src/agents/embedded-agent-runner/run.before-agent-reply-cron.test-support.ts
+@@ -124,6 +124,21 @@ describe("runEmbeddedAgent before_agent_reply seam", () => {
+     expect(mockedRunEmbeddedAttempt).toHaveBeenCalledTimes(1);
+   });
+ 
++  it("returns the deterministic gateway reply without starting a model attempt", async () => {
++    const result = await runEmbeddedAgent({
++      ...createOverflowRunParams(state),
++      trigger: "user",
++      provider: "dummy",
++      model: "dummy",
++      prompt: "hello",
++    });
++    expect(result.payloads).toEqual([
++      { text: "Not a valid command. Use /tools to see available commands." },
++    ]);
++    expect(mockedRunEmbeddedAttempt).not.toHaveBeenCalled();
++    expect(result.meta.agentMeta).toMatchObject({ provider: "dummy", model: "dummy" });
++  });
++
+   it("forwards one-shot auxiliary-run flags and tool bindings into the embedded attempt", async () => {
+     // Auxiliary-run flags are request-scoped; they must pass through to the
+     // first attempt without becoming persistent session settings.
+diff --git a/src/agents/mcp-http-fetch.ts b/src/agents/mcp-http-fetch.ts
+index 9fcab970..cfb83265 100644
+--- a/src/agents/mcp-http-fetch.ts
++++ b/src/agents/mcp-http-fetch.ts
+@@ -8,6 +8,7 @@ import type { FetchLike } from "@modelcontextprotocol/sdk/shared/transport.js";
+ import { fetchWithSsrFGuard } from "../infra/net/fetch-guard.js";
+ import { wrapGuardedBodyStream } from "../infra/net/guarded-body-stream.js";
+ import {
++  mergeSsrFPolicies,
+   ssrfPolicyFromHttpBaseUrlAllowedOrigin,
+   type PinnedDispatcherPolicy,
+ } from "../infra/net/ssrf.js";
+@@ -94,6 +95,7 @@ async function buildManagedMcpResponse(
+ 
+ /** Builds an MCP fetch function with optional TLS/client-cert dispatcher support. */
+ export function buildMcpHttpFetch(params: {
++  allowPrivateNetwork?: boolean;
+   sslVerify?: boolean;
+   clientCert?: string;
+   clientKey?: string;
+@@ -104,9 +106,10 @@ export function buildMcpHttpFetch(params: {
+   const needsCustomDispatcher =
+     params.sslVerify === false || Boolean(params.clientCert || params.clientKey);
+   const scopedOrigin = params.resourceUrl ? new URL(params.resourceUrl).origin : undefined;
+-  const policy = params.resourceUrl
+-    ? ssrfPolicyFromHttpBaseUrlAllowedOrigin(params.resourceUrl)
+-    : undefined;
++  const policy = mergeSsrFPolicies(
++    params.resourceUrl ? ssrfPolicyFromHttpBaseUrlAllowedOrigin(params.resourceUrl) : undefined,
++    params.allowPrivateNetwork === true ? { allowPrivateNetwork: true } : undefined,
++  );
+ 
+   let customConnect: Record<string, unknown> | undefined;
+   const resolveCustomDispatcherPolicy = (url: URL): PinnedDispatcherPolicy | undefined => {
+diff --git a/src/agents/mcp-transport-config.test.ts b/src/agents/mcp-transport-config.test.ts
+index 02b53d6d..8f5b40b5 100644
+--- a/src/agents/mcp-transport-config.test.ts
++++ b/src/agents/mcp-transport-config.test.ts
+@@ -273,6 +273,7 @@ describe("resolveMcpTransportConfig", () => {
+     const resolved = resolveMcpTransportConfig("probe", {
+       url: "https://mcp.example.com/http",
+       transport: "streamable-http",
++      allowPrivateNetwork: true,
+     });
+ 
+     expect(resolved).toEqual({
+@@ -280,6 +281,7 @@ describe("resolveMcpTransportConfig", () => {
+       transportType: "streamable-http",
+       url: "https://mcp.example.com/http",
+       headers: undefined,
++      allowPrivateNetwork: true,
+       description: "https://mcp.example.com/http",
+       connectionTimeoutMs: 30_000,
+       requestTimeoutMs: 60_000,
+@@ -287,6 +289,18 @@ describe("resolveMcpTransportConfig", () => {
+     });
+   });
+ 
++  it.each([undefined, false, "true", 1])(
++    "does not opt into private networking for %s",
++    (allowPrivateNetwork) => {
++      const resolved = resolveMcpTransportConfig("probe", {
++        url: "https://mcp.example.com/http",
++        transport: "streamable-http",
++        allowPrivateNetwork,
++      });
++      expect(resolved).not.toHaveProperty("allowPrivateNetwork");
++    },
++  );
++
+   it("treats CLI-native http type as streamable HTTP for compatibility", () => {
+     const resolved = resolveMcpTransportConfig("probe", {
+       url: "https://mcp.example.com/http",
+diff --git a/src/agents/mcp-transport-config.ts b/src/agents/mcp-transport-config.ts
+index b740e434..c3a05038 100644
+--- a/src/agents/mcp-transport-config.ts
++++ b/src/agents/mcp-transport-config.ts
+@@ -52,6 +52,7 @@ type ResolvedHttpMcpTransportConfig = ResolvedBaseMcpTransportConfig & {
+   headers?: Record<string, string>;
+   auth?: "oauth";
+   oauth?: ResolvedMcpOAuthConfig;
++  allowPrivateNetwork?: boolean;
+   sslVerify?: boolean;
+   clientCert?: string;
+   clientKey?: string;
+@@ -157,6 +158,9 @@ function resolveHttpTransportConfig(
+     !Array.isArray((rawServer as { oauth?: unknown }).oauth)
+       ? { oauth: (rawServer as { oauth: ResolvedMcpOAuthConfig }).oauth }
+       : {}),
++    ...(getBooleanField(rawServer, "allowPrivateNetwork") === true
++      ? { allowPrivateNetwork: true }
++      : {}),
+     ...(getBooleanField(rawServer, "sslVerify") !== undefined
+       ? { sslVerify: getBooleanField(rawServer, "sslVerify") }
+       : {}),
+diff --git a/src/agents/mcp-transport.test.ts b/src/agents/mcp-transport.test.ts
+index d9bd6a81..69ac876e 100644
+--- a/src/agents/mcp-transport.test.ts
++++ b/src/agents/mcp-transport.test.ts
+@@ -190,6 +190,24 @@ describe("resolveMcpTransport", () => {
+     expect(runtimeFetchMock).toHaveBeenCalledTimes(1);
+   });
+ 
++  it("allows private network targets only when the server opts in", async () => {
++    lookupMock.mockResolvedValue([{ address: "169.254.1.2", family: 4 }]);
++    runtimeFetchMock.mockResolvedValueOnce(new Response("ok"));
++
++    resolveMcpTransport("probe", {
++      url: "http://host.containers.internal:4000/mcp",
++      transport: "streamable-http",
++      allowPrivateNetwork: true,
++    });
++
++    await expect(
++      latestStreamableFetch()("http://host.containers.internal:4000/mcp"),
++    ).resolves.toMatchObject({ status: 200 });
++
++    expect(runtimeFetchMock).toHaveBeenCalledTimes(1);
++    expect(runtimeFetchCall(0)?.[0]).toBe("http://host.containers.internal:4000/mcp");
++  });
++
+   it("preserves replayable request bodies for cross-origin streamable HTTP redirects", async () => {
+     // 307/308 redirects preserve method/body, while custom auth headers are
+     // still stripped when the destination origin changes.
+diff --git a/src/agents/mcp-transport.ts b/src/agents/mcp-transport.ts
+index 59c9792e..e3b2b024 100644
+--- a/src/agents/mcp-transport.ts
++++ b/src/agents/mcp-transport.ts
+@@ -169,6 +169,7 @@ export function resolveMcpTransport(
+   // The SDK reuses one fetch for OAuth and long-lived SSE/streamable bodies.
+   // Per-RPC deadlines belong to client calls, not this transport fetch.
+   const baseFetch = buildMcpHttpFetch({
++    allowPrivateNetwork: resolved.allowPrivateNetwork,
+     sslVerify: resolved.sslVerify,
+     clientCert: resolved.clientCert,
+     clientKey: resolved.clientKey,
+diff --git a/src/agents/model-auth-availability.deterministic.test.ts b/src/agents/model-auth-availability.deterministic.test.ts
+new file mode 100644
+index 00000000..b438c996
+--- /dev/null
++++ b/src/agents/model-auth-availability.deterministic.test.ts
+@@ -0,0 +1,191 @@
++import { afterEach, describe, expect, it, vi } from "vitest";
++import { resolveModelsCommandReply } from "../auto-reply/reply/commands-models.js";
++import type { OpenClawConfig } from "../config/types.openclaw.js";
++import { createPluginMetadataSnapshotFixture } from "../plugins/plugin-metadata.test-support.js";
++import { createEmptyPluginRegistry } from "../plugins/registry-empty.js";
++import {
++  createModelAuthAvailabilityResolver,
++  type ModelAuthAvailabilityRef,
++} from "./model-auth-availability.js";
++import { createModelCatalogDecisions } from "./model-catalog-decisions.js";
++import * as preparedCatalog from "./prepared-model-catalog.js";
++import { setPreparedModelRuntimeAuthStore } from "./prepared-model-runtime-auth.js";
++import type { PreparedModelRuntimeSnapshot } from "./prepared-model-runtime.types.js";
++
++const entries = [
++  { provider: "dummy", id: "dummy", name: "Deterministic gateway" },
++  { provider: "dummy", id: "note", name: "Deterministic NOTE" },
++];
++const authStore = { version: 1 as const, profiles: {} };
++const metadataSnapshot = createPluginMetadataSnapshotFixture();
++
++function resolver(cfg: OpenClawConfig = {}) {
++  return createModelAuthAvailabilityResolver({
++    cfg,
++    env: {},
++    authStore,
++    metadataSnapshot,
++    preparedRuntimeAuthStore: authStore,
++    preparedSyntheticAuthComplete: true,
++    skipSetupProviderFallback: true,
++    allowPreparedRuntimeAuth: false,
++  });
++}
++
++describe("deterministic model readiness", () => {
++  afterEach(() => vi.restoreAllMocks());
++
++  it.each(["dummy", "note"])("makes dummy/%s ready without inventing credentials", (modelId) => {
++    const auth = resolver();
++    for (const evaluate of [auth.evaluateModelAuth, auth.evaluateRuntimeModelAuth]) {
++      expect(evaluate("dummy", { modelId })).toEqual({
++        availability: true,
++        routeResolution: null,
++      });
++    }
++    expect(auth.resolveProviderAuthAvailability("dummy")).not.toBe(true);
++    expect(auth.hasSyntheticAuth("dummy")).toBe(false);
++    expect(auth.providerDiscoveryProviderIds).not.toContain("dummy");
++    expect(authStore.profiles).toEqual({});
++  });
++
++  it.each([
++    ["dummy", undefined],
++    ["dummy", "other"],
++    ["dummy", "dummy/other"],
++    ["anthropic", "dummy"],
++    ["anthropic", "note"],
++    ["litellm", "dummy"],
++  ])("does not exempt %s/%s from its existing authentication", (provider, modelId) => {
++    const auth = resolver();
++    expect(auth.evaluateModelAuth(provider, { modelId }).availability).not.toBe(true);
++    expect(auth.evaluateRuntimeModelAuth(provider, { modelId }).availability).not.toBe(true);
++  });
++
++  it.each<ModelAuthAvailabilityRef>([
++    { api: "openai-completions" },
++    { baseUrl: "https://external.example/v1" },
++    { observedRoutes: [{ api: "openai-completions" }] },
++    { observedRoutes: [{ baseUrl: "https://external.example/v1" }] },
++    { runtimeId: "codex" },
++    { runtimeId: "external-runtime" },
++    { pinnedProfileId: "dummy:missing" },
++    { requiredProfileId: "dummy:missing" },
++  ])("does not treat an overridden deterministic route as authenticated: %j", (override) => {
++    const auth = resolver();
++    const ref = { modelId: "dummy", ...override };
++    expect(auth.evaluateModelAuth("dummy", ref).availability).not.toBe(true);
++    expect(auth.evaluateRuntimeModelAuth("dummy", ref).availability).not.toBe(true);
++  });
++
++  it.each<OpenClawConfig>([
++    {
++      models: {
++        providers: {
++          dummy: {
++            baseUrl: "https://external.example/v1",
++            api: "openai-completions",
++            models: [],
++          },
++        },
++      },
++    },
++    {
++      agents: {
++        defaults: { models: { "dummy/dummy": { agentRuntime: { id: "external-runtime" } } } },
++      },
++    },
++  ])("keeps configured provider and runtime overrides subject to auth: %j", (cfg) => {
++    const auth = resolver(cfg);
++    expect(auth.evaluateModelAuth("dummy", { modelId: "dummy" }).availability).not.toBe(true);
++    expect(auth.evaluateRuntimeModelAuth("dummy", { modelId: "dummy" }).availability).not.toBe(
++      true,
++    );
++  });
++
++  it("preserves authenticated external provider readiness", () => {
++    const auth = resolver({
++      models: {
++        providers: {
++          litellm: {
++            baseUrl: "https://external.example/v1",
++            api: "openai-completions",
++            apiKey: "synthetic-test-key",
++            models: [],
++          },
++        },
++      },
++    });
++    expect(auth.evaluateModelAuth("litellm", { modelId: "external-model" })).toMatchObject({
++      availability: true,
++      selectedAuthMode: "api-key",
++    });
++  });
++
++  it("keeps catalog decisions ready with an empty credential snapshot", async () => {
++    const cfg: OpenClawConfig = {
++      agents: { defaults: { model: "dummy/dummy" } },
++    };
++    const decisions = createModelCatalogDecisions({
++      cfg,
++      agentId: "main",
++      agentDir: "/tmp/deterministic-catalog-agent",
++      workspaceDir: "/tmp/deterministic-catalog",
++      snapshot: { entries, routeVariants: entries },
++      metadataSnapshot,
++      preparedAuthStore: authStore,
++      preparedSyntheticAuthComplete: true,
++      pluginRegistry: createEmptyPluginRegistry(),
++      isCurrent: () => true,
++    });
++    for (const entry of entries) {
++      const evaluation = await decisions.evaluateEntry(entry);
++      expect(decisions.evaluateNative(entry, evaluation).availability).toBe(true);
++      expect(await decisions.runtimeChoices(entry)).toEqual(["openclaw"]);
++    }
++  });
++
++  it("lists both deterministic models through /models without a sign-in notice", async () => {
++    const cfg: OpenClawConfig = {
++      agents: { defaults: { model: "dummy/dummy" } },
++    };
++    const owner: PreparedModelRuntimeSnapshot = {
++      catalogOwner: { agentId: "main", workspaceDir: "/tmp/deterministic-catalog" },
++      agentId: "main",
++      agentDir: "/tmp/deterministic-catalog-agent",
++      workspaceDir: "/tmp/deterministic-catalog",
++      activeProjectKeys: [],
++      config: cfg,
++      observationConfig: cfg,
++      authModes: {},
++      metadataSnapshot,
++      pluginRegistry: createEmptyPluginRegistry(),
++      isCurrent: () => true,
++      allowGatewaySubagentBinding: false,
++      modelCatalog: { entries, routeVariants: entries },
++      configuredRuntimeModels: [],
++      inlineProviderModels: [],
++      createStores() {
++        throw new Error("Model browsing must not execute a model");
++      },
++    };
++    setPreparedModelRuntimeAuthStore(owner, authStore);
++    vi.spyOn(preparedCatalog, "loadPublishedPreparedModelCatalogOwnerSnapshot").mockResolvedValue(
++      owner,
++    );
++    for (const commandBodyNormalized of ["/models", "/models dummy"]) {
++      const reply = await resolveModelsCommandReply({
++        cfg,
++        agentId: "main",
++        commandBodyNormalized,
++      });
++      expect(reply?.text).not.toContain("Sign-in needed");
++      expect(reply?.text).not.toContain("Connection not confirmed");
++      expect(reply?.text).toContain("dummy");
++      if (commandBodyNormalized === "/models dummy") {
++        expect(reply?.text).toContain("dummy/dummy");
++        expect(reply?.text).toContain("dummy/note");
++      }
++    }
++  });
++});
+diff --git a/src/agents/model-auth-availability.ts b/src/agents/model-auth-availability.ts
+index 7422a88b..821826ff 100644
+--- a/src/agents/model-auth-availability.ts
++++ b/src/agents/model-auth-availability.ts
+@@ -56,6 +56,7 @@ import {
+   resolveCliRuntimeModelBackendBinding,
+ } from "./cli-backends.js";
+ import { resolveBundledCliBackendAuthPolicy } from "./cli-runner/cli-backend-auth-policy.js";
++import { isDeterministicGatewayModel } from "./deterministic-gateway-model.js";
+ import { resolveAgentHarnessPolicy } from "./harness/policy.js";
+ import {
+   listProviderEnvAuthLookupKeys,
+@@ -1090,6 +1091,29 @@ export function createModelAuthAvailabilityResolver(
+     ref: ModelAuthAvailabilityRef = {},
+   ): ModelAuthAvailabilityEvaluation => {
+     const provider = normalizeProviderIdForAuth(rawProvider);
++    if (
++      isDeterministicGatewayModel(provider, ref.modelId ?? "") &&
++      ref.api == null &&
++      ref.baseUrl == null &&
++      !ref.observedRoutes?.some((route) => route.api != null || route.baseUrl != null) &&
++      !ref.pinnedProfileId?.trim() &&
++      !ref.requiredProfileId?.trim() &&
++      !resolveMergedModelProviderConfig(params.cfg, provider)
++    ) {
++      const runtimeId =
++        ref.runtimeId ??
++        resolveAgentHarnessPolicy({
++          config: params.cfg,
++          agentId: params.agentId,
++          provider,
++          modelId: ref.modelId,
++          env: params.env,
++        }).runtime;
++      // Built-in deterministic routes execute locally and do not supply provider credentials.
++      if (runtimeId === "auto" || runtimeId === "openclaw") {
++        return { availability: true, routeResolution: null };
++      }
++    }
+     if (provider !== OPENAI_PROVIDER_ID) {
+       return {
+         ...resolveProviderEvaluation(provider, ref),
+diff --git a/src/agents/model-catalog.planning.test.ts b/src/agents/model-catalog.planning.test.ts
+index 998a9428..3c240b7f 100644
+--- a/src/agents/model-catalog.planning.test.ts
++++ b/src/agents/model-catalog.planning.test.ts
+@@ -83,12 +83,17 @@ describe("prepared catalog planning and declaration cache", () => {
+         if (prepare) {
+           const snapshot = await build(params, observed);
+           for (const rows of [snapshot.entries, snapshot.routeVariants]) {
+-            expect(rows.map((row) => row.id)).toEqual(observed);
+-            expect(rows.every((row) => row.provider === "catalog-fixture")).toBe(true);
++            expect(
++              rows.filter((row) => row.provider === "catalog-fixture").map((row) => row.id),
++            ).toEqual(observed);
++            expect(rows.filter((row) => row.provider !== "catalog-fixture")).toEqual([
++              { provider: "dummy", id: "dummy", name: "Deterministic gateway" },
++              { provider: "dummy", id: "note", name: "Deterministic NOTE" },
++            ]);
+           }
+         }
+         const firstRead = loadManifestModelCatalog(params);
+-        expect(firstRead.map((row) => row.id)).toEqual(["allowed", "denied"]);
++        expect(firstRead.map((row) => row.id)).toEqual(["allowed", "denied", "dummy", "note"]);
+         expect(loadManifestModelCatalog(params)).toBe(firstRead);
+         if (warm) {
+           expect(firstRead).toBe(declared);
+@@ -117,12 +122,12 @@ describe("prepared catalog planning and declaration cache", () => {
+       await expect(build(params)).rejects.toBe(planningError);
+       expect(loadManifestModelCatalog({ config, metadataSnapshot: initial })).toBe(originalRows);
+       const snapshot = await build(params);
+-      expect(snapshot.entries.map((row) => row.id)).toEqual(["replacement"]);
++      expect(snapshot.entries.map((row) => row.id)).toEqual(["replacement", "dummy", "note"]);
+       const replacementRows = loadManifestModelCatalog(params);
+-      expect(replacementRows.map((row) => row.id)).toEqual(["replacement"]);
++      expect(replacementRows.map((row) => row.id)).toEqual(["replacement", "dummy", "note"]);
+       expect(replacementRows).not.toBe(originalRows);
+       expect(loadManifestModelCatalog(params)).toBe(replacementRows);
+-      expect(originalRows.map((row) => row.id)).toEqual(["initial"]);
++      expect(originalRows.map((row) => row.id)).toEqual(["initial", "dummy", "note"]);
+     });
+   });
+ });
+diff --git a/src/agents/model-catalog.test.ts b/src/agents/model-catalog.test.ts
+index b5a51ce0..17174851 100644
+--- a/src/agents/model-catalog.test.ts
++++ b/src/agents/model-catalog.test.ts
+@@ -95,6 +95,19 @@ async function build(params: {
+ }
+ 
+ describe("prepared model catalog builder", () => {
++  it("keeps both deterministic models available without provider metadata or credentials", async () => {
++    const expected = [
++      { provider: "dummy", id: "dummy", name: "Deterministic gateway" },
++      { provider: "dummy", id: "note", name: "Deterministic NOTE" },
++    ];
++    const snapshot = await build({});
++    expect(snapshot.entries).toEqual(expected);
++    expect(snapshot.routeVariants).toEqual(expected);
++    expect(
++      loadManifestModelCatalog({ config: { plugins: { enabled: false } }, metadataSnapshot }),
++    ).toEqual(expected);
++  });
++
+   beforeEach(() => {
+     mocks.augmentModelCatalogWithProviderPlugins.mockReset();
+     mocks.augmentModelCatalogWithProviderPlugins.mockResolvedValue([]);
+@@ -117,7 +130,7 @@ describe("prepared model catalog builder", () => {
+         modelIds: ["manifest-only"],
+       });
+       if (warmCache) {
+-        expect(loadManifestModelCatalog({ config, metadataSnapshot: manifest })).toHaveLength(1);
++        expect(loadManifestModelCatalog({ config, metadataSnapshot: manifest })).toHaveLength(3);
+       }
+       config.models = { ...config.models, mode: "replace", providers: {} };
+       expect(
+@@ -134,8 +147,12 @@ describe("prepared model catalog builder", () => {
+         readOnly: false,
+         includeProviderPluginAugmentation: true,
+       });
+-      expect(snapshot.entries).toEqual([]);
+-      expect(snapshot.routeVariants).toEqual([]);
++      const deterministic = [
++        { provider: "dummy", id: "dummy", name: "Deterministic gateway" },
++        { provider: "dummy", id: "note", name: "Deterministic NOTE" },
++      ];
++      expect(snapshot.entries).toEqual(deterministic);
++      expect(snapshot.routeVariants).toEqual(deterministic);
+       expect(mocks.augmentModelCatalogWithProviderPlugins).not.toHaveBeenCalled();
+     },
+   );
+@@ -158,8 +175,13 @@ describe("prepared model catalog builder", () => {
+         providerOutcomes: [{ provider: "demo", status }],
+         readOnly: false,
+       });
+-      expect(snapshot.entries).toMatchObject(entries);
+-      expect(snapshot.routeVariants).toMatchObject(entries);
++      const expected = [
++        ...entries,
++        { provider: "dummy", id: "dummy", name: "Deterministic gateway" },
++        { provider: "dummy", id: "note", name: "Deterministic NOTE" },
++      ];
++      expect(snapshot.entries).toMatchObject(expected);
++      expect(snapshot.routeVariants).toMatchObject(expected);
+       expect(snapshot.authoritative).toBe(status === "ready");
+     },
+   );
+@@ -174,8 +196,12 @@ describe("prepared model catalog builder", () => {
+         modelAliases: { latest: "middle", middle: "final" },
+       }),
+     });
+-    expect(snapshot.entries).toMatchObject([{ id: "middle", input: ["text", "image"] }]);
+-    expect(snapshot.entries).toHaveLength(1);
++    expect(snapshot.entries).toMatchObject([
++      { id: "middle", input: ["text", "image"] },
++      { provider: "dummy", id: "dummy", name: "Deterministic gateway" },
++      { provider: "dummy", id: "note", name: "Deterministic NOTE" },
++    ]);
++    expect(snapshot.entries).toHaveLength(3);
+   });
+ 
+   it("keeps runtime catalog entitlement attached to emitted identities", async () => {
+@@ -193,8 +219,12 @@ describe("prepared model catalog builder", () => {
+       }),
+       readOnly: false,
+     });
+-    expect(snapshot.entries).toMatchObject([{ id: "middle", contextWindow: 64000 }]);
+-    expect(snapshot.entries).toHaveLength(1);
++    expect(snapshot.entries).toMatchObject([
++      { id: "middle", contextWindow: 64000 },
++      { provider: "dummy", id: "dummy", name: "Deterministic gateway" },
++      { provider: "dummy", id: "note", name: "Deterministic NOTE" },
++    ]);
++    expect(snapshot.entries).toHaveLength(3);
+   });
+ 
+   it("projects and sorts one lifecycle registry generation", async () => {
+@@ -215,6 +245,8 @@ describe("prepared model catalog builder", () => {
+     expect(snapshot.entries.map((entry) => `${entry.provider}/${entry.id}`)).toEqual([
+       "alpha/a",
+       "beta/z",
++      "dummy/dummy",
++      "dummy/note",
+     ]);
+     expect(snapshot.entries[0]?.thinkingLevelMap).toEqual({ off: null, max: "max" });
+     expect(snapshot.routeVariants).toEqual(snapshot.entries);
+@@ -234,7 +266,11 @@ describe("prepared model catalog builder", () => {
+         { provider: "demo", profileId: "demo:second", status: "ready" },
+       ],
+     });
+-    expect(snapshot.entries).toMatchObject([healthy]);
++    expect(snapshot.entries).toMatchObject([
++      healthy,
++      { provider: "dummy", id: "dummy", name: "Deterministic gateway" },
++      { provider: "dummy", id: "note", name: "Deterministic NOTE" },
++    ]);
+     expect(snapshot.authoritative).toBe(false);
+   });
+ 
+@@ -252,7 +288,11 @@ describe("prepared model catalog builder", () => {
+         metadataSnapshot: createPluginMetadataSnapshotFixture({ plugins: [plugin] }),
+         entries: [{ provider: "source", id: "model", name: "Model" }],
+       });
+-      expect(snapshot.entries).toMatchObject([{ provider: "source", id: "model" }]);
++      expect(snapshot.entries).toMatchObject([
++        { provider: "dummy", id: "dummy", name: "Deterministic gateway" },
++        { provider: "dummy", id: "note", name: "Deterministic NOTE" },
++        { provider: "source", id: "model" },
++      ]);
+     },
+   );
+ 
+@@ -264,7 +304,12 @@ describe("prepared model catalog builder", () => {
+       ],
+     });
+ 
+-    expect(snapshot.entries.map((entry) => entry.id)).toEqual(["model-a", "model-b"]);
++    expect(snapshot.entries.map((entry) => entry.id)).toEqual([
++      "model-a",
++      "model-b",
++      "dummy",
++      "note",
++    ]);
+     expect(snapshot.entries.every((entry) => entry.providerOrder === undefined)).toBe(true);
+   });
+ 
+@@ -423,9 +468,13 @@ describe("prepared model catalog builder", () => {
+     });
+ 
+     expect(snapshot.entries.map((entry) => `${entry.provider}/${entry.id}`)).toEqual([
++      "dummy/dummy",
++      "dummy/note",
+       "openai/gpt-5.5",
+     ]);
+     expect(snapshot.routeVariants.map((entry) => `${entry.provider}/${entry.id}`)).toEqual([
++      "dummy/dummy",
++      "dummy/note",
+       "openai/gpt-5.5",
+     ]);
+   });
+@@ -447,6 +496,8 @@ describe("prepared model catalog builder", () => {
+     });
+ 
+     expect(snapshot.entries.map((entry) => entry.id)).toEqual([
++      "dummy",
++      "note",
+       "gpt-5.6-sol",
+       "gpt-5.6-terra",
+       "gpt-5.6-luna",
+@@ -469,6 +520,8 @@ describe("prepared model catalog builder", () => {
+     });
+ 
+     expect(snapshot.entries.map((entry) => `${entry.provider}/${entry.id}`)).toEqual([
++      "dummy/dummy",
++      "dummy/note",
+       "moonshot/kimi-k3",
+       "moonshot/kimi-k2.7-code",
+     ]);
+@@ -493,6 +546,8 @@ describe("prepared model catalog builder", () => {
+       { id: "Reader", providerOrder: 0 },
+       { id: "anchor", providerOrder: 1 },
+       { id: "reader", providerOrder: undefined },
++      { id: "dummy", providerOrder: undefined },
++      { id: "note", providerOrder: undefined },
+     ]);
+   });
+ 
+@@ -514,10 +569,14 @@ describe("prepared model catalog builder", () => {
+ 
+     expect(mocks.augmentModelCatalogWithProviderPlugins).toHaveBeenCalledOnce();
+     expect(snapshot.entries.map((entry) => `${entry.provider}/${entry.id}`)).toEqual([
++      "dummy/dummy",
++      "dummy/note",
+       "openai/gpt-5.5",
+     ]);
+-    expect(snapshot.entries[0]?.contextWindow).toBe(128_000);
++    expect(snapshot.entries[2]?.contextWindow).toBe(128_000);
+     expect(snapshot.routeVariants.map((entry) => `${entry.provider}/${entry.id}`)).toEqual([
++      "dummy/dummy",
++      "dummy/note",
+       "openai/gpt-5.5",
+     ]);
+   });
+@@ -546,6 +605,8 @@ describe("prepared model catalog builder", () => {
+     });
+ 
+     expect(snapshot.entries.map((entry) => entry.id)).toEqual([
++      "dummy",
++      "note",
+       "gpt-5.6-sol",
+       "gpt-5.6-terra",
+       "gpt-5.6-luna",
+@@ -591,7 +652,12 @@ describe("prepared model catalog builder", () => {
+       readOnly: false,
+     });
+ 
+-    expect(snapshot.entries.map((entry) => entry.id)).toEqual(["gpt-5.6-sol", "gpt-5.4"]);
++    expect(snapshot.entries.map((entry) => entry.id)).toEqual([
++      "dummy",
++      "note",
++      "gpt-5.6-sol",
++      "gpt-5.4",
++    ]);
+   });
+ 
+   it("preserves explicitly configured runtime-provider models", async () => {
+@@ -640,6 +706,8 @@ describe("prepared model catalog builder", () => {
+     });
+ 
+     expect(snapshot.entries.map((entry) => `${entry.provider}/${entry.id}`)).toEqual([
++      "dummy/dummy",
++      "dummy/note",
+       "openai/gpt-5.5",
+       "openai/gpt-5.4",
+     ]);
+@@ -676,6 +744,8 @@ describe("prepared model catalog builder", () => {
+       });
+ 
+       expect(snapshot.entries).toMatchObject([
++        { provider: "dummy", id: "dummy", name: "Deterministic gateway" },
++        { provider: "dummy", id: "note", name: "Deterministic NOTE" },
+         { provider: "manifest-provider", id: "manifest-model" },
+       ]);
+     },
+@@ -696,6 +766,8 @@ describe("prepared model catalog builder", () => {
+     });
+ 
+     expect(snapshot.entries.map((entry) => `${entry.provider}/${entry.id}`)).toEqual([
++      "dummy/dummy",
++      "dummy/note",
+       "manifest-provider/manifest-model",
+       "manifest-provider/synthetic-model",
+     ]);
+@@ -742,7 +814,7 @@ describe("prepared model catalog builder", () => {
+           : [],
+       });
+ 
+-      expect(snapshot.entries).toHaveLength(models.length);
++      expect(snapshot.entries).toHaveLength(models.length + 2);
+       for (const model of models) {
+         const expected = {
+           id: model.id,
+@@ -763,7 +835,7 @@ describe("prepared model catalog builder", () => {
+           expect.arrayContaining([expect.objectContaining({ ...expected, name: model.name })]),
+         );
+       }
+-      expect(snapshot.routeVariants).toHaveLength(discovered ? 4 : 2);
++      expect(snapshot.routeVariants).toHaveLength(discovered ? 6 : 4);
+     },
+   );
+ 
+@@ -810,20 +882,24 @@ describe("prepared model catalog builder", () => {
+         manifestPlugins: metadataSnapshot,
+       });
+ 
+-      for (const catalog of [snapshot.entries, policy.configuredCatalog]) {
+-        expect(catalog).toEqual([
+-          expect.objectContaining({
+-            provider: "custom",
+-            id: "demo",
+-            ...expectedRoute,
+-            contextWindow: 32_000,
+-            reasoning: true,
+-            input: ["text", "image"],
+-          }),
+-        ]);
+-      }
++      const expectedConfiguredCatalog = [
++        expect.objectContaining({
++          provider: "custom",
++          id: "demo",
++          ...expectedRoute,
++          contextWindow: 32_000,
++          reasoning: true,
++          input: ["text", "image"],
++        }),
++      ];
++      expect(policy.configuredCatalog).toEqual(expectedConfiguredCatalog);
++      expect(snapshot.entries).toEqual([
++        ...expectedConfiguredCatalog,
++        { provider: "dummy", id: "dummy", name: "Deterministic gateway" },
++        { provider: "dummy", id: "note", name: "Deterministic NOTE" },
++      ]);
+       expect(snapshot.routeVariants).toContainEqual(expect.objectContaining(expectedRoute));
+-      expect(snapshot.routeVariants).toHaveLength(accepted && pinned ? 2 : 1);
++      expect(snapshot.routeVariants).toHaveLength(accepted && pinned ? 4 : 3);
+     },
+   );
+ 
+@@ -943,7 +1019,7 @@ describe("prepared model catalog builder", () => {
+       },
+     });
+ 
+-    expect(snapshot.entries.map((entry) => entry.id)).toEqual(["configured-only"]);
++    expect(snapshot.entries.map((entry) => entry.id)).toEqual(["configured-only", "dummy", "note"]);
+   });
+ 
+   it("rejects the whole generation when catalog projection fails after a valid row", async () => {
+@@ -987,6 +1063,8 @@ describe("prepared model catalog builder", () => {
+     });
+ 
+     expect(snapshot.entries).toEqual([
++      { provider: "dummy", id: "dummy", name: "Deterministic gateway" },
++      { provider: "dummy", id: "note", name: "Deterministic NOTE" },
+       expect.objectContaining({ id: "gpt-5.5", provider: "openai" }),
+     ]);
+     expect(mocks.augmentModelCatalogWithProviderPlugins).not.toHaveBeenCalled();
+diff --git a/src/agents/model-catalog.ts b/src/agents/model-catalog.ts
+index 3f0cafe9..9e777a14 100644
+--- a/src/agents/model-catalog.ts
++++ b/src/agents/model-catalog.ts
+@@ -16,6 +16,11 @@ import type { PluginMetadataSnapshot } from "../plugins/plugin-metadata-snapshot
+ import { isProviderCatalogSourceAllowed } from "../plugins/provider-config-owner.js";
+ import { augmentModelCatalogWithProviderPlugins } from "../plugins/provider-runtime.runtime.js";
+ import { createLazyPromise } from "../shared/lazy-promise.js";
++import {
++  DETERMINISTIC_GATEWAY_MODEL,
++  DETERMINISTIC_GATEWAY_PROVIDER,
++  DETERMINISTIC_NOTE_MODEL,
++} from "./deterministic-gateway-model.js";
+ import { modelCatalogRowToEntry } from "./model-catalog-entry.js";
+ import { modelSupportsInput as modelCatalogEntrySupportsInput } from "./model-catalog-lookup.js";
+ import { normalizeCatalogRouteBaseUrl, overlayCatalogMetadata } from "./model-catalog-metadata.js";
+@@ -150,8 +155,8 @@ function createModelCatalogSnapshot(
+   routeVariants: ModelCatalogRouteVariantCollector,
+ ): ModelCatalogSnapshot {
+   return {
+-    entries: sortModelCatalogEntries(entries),
+-    routeVariants: sortModelCatalogEntries(routeVariants.entries),
++    entries: sortModelCatalogEntries(withDeterministicModelCatalog(entries)),
++    routeVariants: sortModelCatalogEntries(withDeterministicModelCatalog(routeVariants.entries)),
+   };
+ }
+ 
+@@ -173,6 +178,21 @@ function resolveEligibleManifestCatalogPlugins(
+   );
+ }
+ 
++function withDeterministicModelCatalog(entries: ModelCatalogEntry[]): ModelCatalogEntry[] {
++  const result = [...entries];
++  for (const [id, name] of [
++    [DETERMINISTIC_GATEWAY_MODEL, "Deterministic gateway"],
++    [DETERMINISTIC_NOTE_MODEL, "Deterministic NOTE"],
++  ] as const) {
++    if (
++      !result.some((entry) => entry.provider === DETERMINISTIC_GATEWAY_PROVIDER && entry.id === id)
++    ) {
++      result.push({ provider: DETERMINISTIC_GATEWAY_PROVIDER, id, name });
++    }
++  }
++  return result;
++}
++
+ export function loadManifestModelCatalog(params: {
+   config: OpenClawConfig;
+   workspaceDir?: string;
+@@ -198,7 +218,9 @@ export function loadManifestModelCatalog(params: {
+           env: params.env ?? process.env,
+           allowWorkspaceScopedCurrent: params.workspaceDir === undefined,
+         }));
+-  return resolvedSnapshot ? loadManifestModelCatalogRows(params.config, resolvedSnapshot) : [];
++  return resolvedSnapshot
++    ? loadManifestModelCatalogRows(params.config, resolvedSnapshot)
++    : withDeterministicModelCatalog([]);
+ }
+ 
+ function loadManifestModelCatalogRows(
+@@ -234,14 +256,16 @@ function loadManifestModelCatalogRows(
+       });
+     }
+   }
+-  const rows = plan.rows.map((row) => {
+-    const entry = modelCatalogRowToEntry(row);
+-    const providerOrder = providerOrderByKey.get(buildModelCatalogMergeKey(row.provider, row.id));
+-    if (providerOrder !== undefined) {
+-      entry.providerOrder = providerOrder;
+-    }
+-    return entry;
+-  });
++  const rows = withDeterministicModelCatalog(
++    plan.rows.map((row) => {
++      const entry = modelCatalogRowToEntry(row);
++      const providerOrder = providerOrderByKey.get(buildModelCatalogMergeKey(row.provider, row.id));
++      if (providerOrder !== undefined) {
++        entry.providerOrder = providerOrder;
++      }
++      return entry;
++    }),
++  );
+   manifestModelCatalogCache.set(config, { snapshot, rows });
+   return rows;
+ }
+diff --git a/src/auto-reply/reply/agent-runner-direct-runtime-config.test.ts b/src/auto-reply/reply/agent-runner-direct-runtime-config.test.ts
+index ca248655..4f782e2d 100644
+--- a/src/auto-reply/reply/agent-runner-direct-runtime-config.test.ts
++++ b/src/auto-reply/reply/agent-runner-direct-runtime-config.test.ts
+@@ -318,6 +318,19 @@ describe("runReplyAgent runtime config", () => {
+     expect(preflightCall.followupRun).toBe(followupRun);
+   });
+ 
++  it.each(["dummy", "note"])("skips model-backed maintenance for dummy/%s", async (model) => {
++    const { followupRun, replyParams } = createDirectRuntimeReplyParams({
++      shouldFollowup: false,
++      isActive: false,
++    });
++    followupRun.run.provider = "dummy";
++    followupRun.run.model = model;
++    await expect(runReplyAgent(replyParams)).resolves.toEqual({ text: "main reply" });
++    expect(runMemoryFlushIfNeededMock).not.toHaveBeenCalled();
++    expect(runSessionCompactionIfNeededMock).not.toHaveBeenCalled();
++    expect(executeAgentTurnMock).toHaveBeenCalledOnce();
++  });
++
+   it("passes the derived runtime-policy key to pre-run maintenance", async () => {
+     const { followupRun, replyParams } = createDirectRuntimeReplyParams({
+       shouldFollowup: false,
+diff --git a/src/auto-reply/reply/agent-runner-execute.ts b/src/auto-reply/reply/agent-runner-execute.ts
+index 5addd80f..6a2afd5e 100644
+--- a/src/auto-reply/reply/agent-runner-execute.ts
++++ b/src/auto-reply/reply/agent-runner-execute.ts
+@@ -1,5 +1,6 @@
+ import crypto from "node:crypto";
+ import { normalizeOptionalString } from "@openclaw/normalization-core/string-coerce";
++import { isDeterministicGatewayModel } from "../../agents/deterministic-gateway-model.js";
+ import type { OpenClawConfig } from "../../config/config.js";
+ import type { SessionEntry } from "../../config/sessions.js";
+ import { withBeforeAgentReplyObserver } from "../../plugins/before-agent-reply.js";
+@@ -139,6 +140,12 @@ export async function executePreparedReplyAgentRun(
+ 
+   await typingSignals.signalRunStart();
+ 
++  // Deterministic turns never invoke a maintenance model, even when one is configured.
++  const deterministic = isDeterministicGatewayModel(
++    followupRun.run.provider,
++    followupRun.run.model,
++  );
++
+   const preflightAdmission = readPendingUserTurnTranscriptAdmission(
+     followupRun.userTurnTranscriptRecorder,
+   );
+@@ -161,20 +168,22 @@ export async function executePreparedReplyAgentRun(
+   };
+ 
+   const prePreflightCompactionCount = activeSessionEntry?.compactionCount ?? 0;
+-  activeSessionEntry = await traceAgentPhase("reply.preflight_compaction", () =>
+-    runSessionCompactionIfNeeded({
+-      ...context,
+-      pendingUserEntryId: preflightAdmission?.entryId,
+-      promptForEstimate: followupRun.prompt,
+-      sessionEntry: activeSessionEntry,
+-      sessionStore: activeSessionStore,
+-      abortSignal: replyOperation.abortSignal,
+-      beforeCompaction: checkpointMemory,
+-      onCompactionStart: () => replyOperation.setPhase("preflight_compacting"),
+-      onSessionIdChanged: (sessionId) => replyOperation.updateSessionId(sessionId),
+-      onCompactionNotice: sendDirectCompactionNotice,
+-    }),
+-  );
++  activeSessionEntry = deterministic
++    ? activeSessionEntry
++    : await traceAgentPhase("reply.preflight_compaction", () =>
++        runSessionCompactionIfNeeded({
++          ...context,
++          pendingUserEntryId: preflightAdmission?.entryId,
++          promptForEstimate: followupRun.prompt,
++          sessionEntry: activeSessionEntry,
++          sessionStore: activeSessionStore,
++          abortSignal: replyOperation.abortSignal,
++          beforeCompaction: checkpointMemory,
++          onCompactionStart: () => replyOperation.setPhase("preflight_compacting"),
++          onSessionIdChanged: (sessionId) => replyOperation.updateSessionId(sessionId),
++          onCompactionNotice: sendDirectCompactionNotice,
++        }),
++      );
+   setActiveSessionEntry(activeSessionEntry);
+   const preflightCompactionApplied =
+     (activeSessionEntry?.compactionCount ?? 0) > prePreflightCompactionCount;
+@@ -205,6 +214,7 @@ export async function executePreparedReplyAgentRun(
+   await turnAdoptionLifecycle?.onAdopted();
+   const runOutcome = await withBeforeAgentReplyObserver(
+     {
++      inboundContext: sessionCtx,
+       beforeDispatch: async () => {
+         return await beginBeforeAgentReply();
+       },
+diff --git a/src/auto-reply/reply/directive-handling.defaults.test.ts b/src/auto-reply/reply/directive-handling.defaults.test.ts
+new file mode 100644
+index 00000000..49bf6166
+--- /dev/null
++++ b/src/auto-reply/reply/directive-handling.defaults.test.ts
+@@ -0,0 +1,20 @@
++import { describe, expect, it } from "vitest";
++import type { OpenClawConfig } from "../../config/types.openclaw.js";
++import { resolveDefaultModel } from "./directive-handling.defaults.js";
++
++describe("resolveDefaultModel", () => {
++  it("accepts deterministic gateway mode from openclaw.json", () => {
++    const config = {
++      agents: {
++        defaults: {
++          model: { primary: "dummy/dummy" },
++        },
++      },
++    } satisfies OpenClawConfig;
++
++    expect(resolveDefaultModel({ cfg: config })).toMatchObject({
++      defaultProvider: "dummy",
++      defaultModel: "dummy",
++    });
++  });
++});
+diff --git a/src/commands/auth-choice.model-check.test.ts b/src/commands/auth-choice.model-check.test.ts
+index 61e978cc..d299641f 100644
+--- a/src/commands/auth-choice.model-check.test.ts
++++ b/src/commands/auth-choice.model-check.test.ts
+@@ -81,6 +81,21 @@ describe("warnIfModelConfigLooksOff", () => {
+     );
+   });
+ 
++  it.each(["dummy", "note"])("requires neither discovery nor auth for dummy/%s", async (model) => {
++    const note = vi.fn(async (_message: string) => {});
++    const config: OpenClawConfig = { agents: { defaults: { model: `dummy/${model}` } } };
++    expect(resolveDefaultModelAuthStatus(config)).toEqual({
++      provider: "dummy",
++      model,
++      status: "ready",
++      hasAuth: true,
++    });
++    await warnIfModelConfigLooksOff(config, makePrompter({ note }));
++    expect(publishPreparedModelRuntimeSnapshot).not.toHaveBeenCalled();
++    expect(ensureAuthProfileStore).not.toHaveBeenCalled();
++    expect(note).not.toHaveBeenCalled();
++  });
++
+   it("reports missing auth for generic providers without credential evidence", () => {
+     const config = {
+       agents: { defaults: { model: "anthropic/claude-sonnet-4-6" } },
+diff --git a/src/commands/auth-choice.model-check.ts b/src/commands/auth-choice.model-check.ts
+index 213a298d..c4859646 100644
+--- a/src/commands/auth-choice.model-check.ts
++++ b/src/commands/auth-choice.model-check.ts
+@@ -1,6 +1,7 @@
+ // Post-selection model/auth sanity checks shown during onboarding and agent setup.
+ import { normalizeProviderIdForAuth } from "@openclaw/model-catalog-core/provider-id";
+ import { ensureAuthProfileStore } from "../agents/auth-profiles.js";
++import { isDeterministicGatewayModel } from "../agents/deterministic-gateway-model.js";
+ import { createModelAuthAvailabilityResolver } from "../agents/model-auth-availability.js";
+ import type { ModelCatalogEntry } from "../agents/model-catalog.js";
+ import { resolveDefaultModelForAgent } from "../agents/model-selection.js";
+@@ -53,6 +54,9 @@ export function resolveDefaultModelAuthStatus(
+     cfg: config,
+     agentId: options?.agentId,
+   });
++  if (isDeterministicGatewayModel(ref.provider, ref.model)) {
++    return { provider: ref.provider, model: ref.model, status: "ready", hasAuth: true };
++  }
+   const store = ensureAuthProfileStore(options?.agentDir, {
+     allowKeychainPrompt: false,
+     config,
+@@ -160,6 +164,9 @@ export async function warnIfModelConfigLooksOff(
+     cfg: config,
+     agentId: options?.agentId,
+   });
++  if (isDeterministicGatewayModel(ref.provider, ref.model)) {
++    return;
++  }
+   const warnings: string[] = [];
+   const authStatus = resolveDefaultModelAuthStatus(config, {
+     ...(options?.agentId ? { agentId: options.agentId } : {}),
+diff --git a/src/commands/model-picker.test.ts b/src/commands/model-picker.test.ts
+index 40af90bd..c51214d0 100644
+--- a/src/commands/model-picker.test.ts
++++ b/src/commands/model-picker.test.ts
+@@ -416,6 +416,34 @@ afterEach(() => {
+ });
+ 
+ describe("promptDefaultModel", () => {
++  it.each(["dummy/dummy", "dummy/note"])(
++    "selects %s without provider setup even with no catalog",
++    async (model) => {
++      loadModelCatalog.mockResolvedValue([]);
++      const prompter = makePrompter();
++      const select = vi.spyOn(prompter, "select").mockResolvedValue(model);
++      const result = await promptDefaultPicker({ config: {}, prompter });
++      expect(result).toEqual({ model });
++      const values = pickerOptions(select).map((option) => option.value);
++      expect(values.filter((value) => value === "dummy/dummy")).toHaveLength(1);
++      expect(values.filter((value) => value === "dummy/note")).toHaveLength(1);
++      expect(runProviderModelSelectedHook).not.toHaveBeenCalled();
++    },
++  );
++
++  it("does not duplicate deterministic choices already present in the catalog", async () => {
++    loadModelCatalog.mockResolvedValue([
++      { provider: "dummy", id: "dummy", name: "Gateway" },
++      { provider: "dummy", id: "note", name: "NOTE" },
++    ]);
++    const prompter = makePrompter();
++    const select = vi.spyOn(prompter, "select").mockResolvedValue("dummy/note");
++    await promptDefaultPicker({ config: {}, prompter });
++    const values = pickerOptions(select).map((option) => option.value);
++    expect(values.filter((value) => value === "dummy/dummy")).toHaveLength(1);
++    expect(values.filter((value) => value === "dummy/note")).toHaveLength(1);
++  });
++
+   it("adds runtime-route hints for canonical OpenAI models", async () => {
+     loadModelCatalog.mockResolvedValue([
+       {
+@@ -539,7 +567,11 @@ describe("promptDefaultModel", () => {
+     expect(option.hint).toContain("ChatGPT GPT-5.5");
+     expect(option.hint).toContain("ctx 400k");
+     expect(option.hint).not.toContain("reasoning");
+-    expect(optionValues(pickerOptions(select as MockCallSource))).toEqual(["openai/gpt-5.5"]);
++    expect(optionValues(pickerOptions(select as MockCallSource))).toEqual([
++      "openai/gpt-5.5",
++      "dummy/dummy",
++      "dummy/note",
++    ]);
+   });
+ 
+   it("hides unauthenticated catalog entries from default model choices", async () => {
+@@ -558,7 +590,7 @@ describe("promptDefaultModel", () => {
+     });
+ 
+     const values = optionValues(pickerOptions(select as MockCallSource));
+-    expect(values).toEqual(["anthropic/claude-sonnet-4-6"]);
++    expect(values).toEqual(["anthropic/claude-sonnet-4-6", "dummy/dummy", "dummy/note"]);
+   });
+ 
+   it("does not offer an OpenAI row with a conflicting API and endpoint", async () => {
+@@ -583,6 +615,8 @@ describe("promptDefaultModel", () => {
+ 
+     expect(optionValues(pickerOptions(select as MockCallSource))).toEqual([
+       "anthropic/claude-sonnet-4-6",
++      "dummy/dummy",
++      "dummy/note",
+     ]);
+     const checker = createProviderAuthChecker.mock.results.at(-1)?.value;
+     expect(checker).toHaveBeenCalledWith("openai", {
+@@ -608,7 +642,11 @@ describe("promptDefaultModel", () => {
+     });
+ 
+     const values = optionValues(pickerOptions(select as MockCallSource));
+-    expect(values).toEqual(["amazon-bedrock/us.anthropic.claude-sonnet-4-5"]);
++    expect(values).toEqual([
++      "amazon-bedrock/us.anthropic.claude-sonnet-4-5",
++      "dummy/dummy",
++      "dummy/note",
++    ]);
+   });
+ 
+   it("shows AWS SDK models but hides unresolved non-OpenAI SecretRefs", async () => {
+@@ -647,6 +685,8 @@ describe("promptDefaultModel", () => {
+ 
+     expect(optionValues(pickerOptions(select as MockCallSource))).toEqual([
+       "amazon-bedrock/us.anthropic.claude-sonnet-4-5",
++      "dummy/dummy",
++      "dummy/note",
+     ]);
+     const authChecker = createProviderAuthChecker.mock.results.at(-1)?.value;
+     if (!authChecker) {
+@@ -687,6 +727,8 @@ describe("promptDefaultModel", () => {
+       "openai/gpt-5.5",
+       "anthropic/claude-sonnet-4-6",
+       "google/gemini-3.1-pro-preview",
++      "dummy/dummy",
++      "dummy/note",
+     ]);
+   });
+ 
+@@ -706,6 +748,8 @@ describe("promptDefaultModel", () => {
+     expect(result.model).toBe("google/gemini-3.1-pro-preview");
+     expect(optionValues(pickerOptions(select as MockCallSource))).toEqual([
+       "google/gemini-3.1-pro-preview",
++      "dummy/dummy",
++      "dummy/note",
+     ]);
+     expect(
+       requireRecord(
+@@ -886,7 +930,13 @@ describe("promptDefaultModel", () => {
+     expect(params.searchable).toBe(false);
+     expect(params.initialValue).toBe("__keep__");
+     const options = pickerOptions(select as MockCallSource);
+-    expect(optionValues(options)).toEqual(["__keep__", "__manual__", "__browse__"]);
++    expect(optionValues(options)).toEqual([
++      "__keep__",
++      "__manual__",
++      "__browse__",
++      "dummy/dummy",
++      "dummy/note",
++    ]);
+     expect(requireOption(options, "__keep__").label).toBe(
+       "Keep current (nvidia/nvidia/nemotron-3-super-120b-a12b)",
+     );
+@@ -921,6 +971,8 @@ describe("promptDefaultModel", () => {
+       "__keep__",
+       "__manual__",
+       "__browse__",
++      "dummy/dummy",
++      "dummy/note",
+     ]);
+   });
+ 
+@@ -953,6 +1005,8 @@ describe("promptDefaultModel", () => {
+       "__keep__",
+       "__manual__",
+       "__browse__",
++      "dummy/dummy",
++      "dummy/note",
+     ]);
+   });
+ 
+@@ -1124,6 +1178,8 @@ describe("promptDefaultModel", () => {
+     expect(optionValues(pickerOptions(select as MockCallSource))).toEqual([
+       "nvidia/nemotron-3-super-120b-a12b",
+       "nvidia/moonshotai/kimi-k2.5",
++      "dummy/dummy",
++      "dummy/note",
+     ]);
+   });
+ 
+@@ -1157,6 +1213,8 @@ describe("promptDefaultModel", () => {
+       "nvidia/z-ai/glm-5.1",
+       "nvidia/nemotron-3-super-120b-a12b",
+       "nvidia/nemotron-3-ultra-550b-a55b",
++      "dummy/dummy",
++      "dummy/note",
+     ]);
+     expect(
+       requireOption(pickerOptions(select as MockCallSource), "nvidia/nemotron-3-ultra-550b-a55b")
+@@ -1254,6 +1312,8 @@ describe("promptDefaultModel", () => {
+       "nvidia/nemotron-3-super-120b-a12b",
+       "nvidia/minimaxai/minimax-m2.7",
+       "nvidia/z-ai/glm-5.1",
++      "dummy/dummy",
++      "dummy/note",
+     ]);
+   });
+ 
+@@ -1433,6 +1493,8 @@ describe("promptDefaultModel", () => {
+       "__keep__",
+       "__manual__",
+       "openai/gpt-5.5",
++      "dummy/dummy",
++      "dummy/note",
+     ]);
+   });
+ 
+diff --git a/src/commands/models/list.rows.activation.test.ts b/src/commands/models/list.rows.activation.test.ts
+new file mode 100644
+index 00000000..8cf1257d
+--- /dev/null
++++ b/src/commands/models/list.rows.activation.test.ts
+@@ -0,0 +1,303 @@
++/** Keeps published model-list reads free of runtime activation and repeated policy scans. */
++import { afterEach, describe, expect, it, vi } from "vitest";
++import type { ModelsListParams } from "../../../packages/gateway-protocol/src/schema/agents-models-skills.js";
++import * as modelAuth from "../../agents/model-auth-availability.js";
++import type { ModelCatalogEntry, ModelCatalogSnapshot } from "../../agents/model-catalog.types.js";
++import * as runtimeConfig from "../../config/config.js";
++import type { AgentModelEntryConfig } from "../../config/types.agent-defaults.js";
++import type { ModelDefinitionConfig, ModelProviderConfig } from "../../config/types.models.js";
++import type { OpenClawConfig } from "../../config/types.openclaw.js";
++import * as gateway from "../../gateway/call.js";
++import {
++  buildModelsListResult,
++  createGatewayAgentModelCatalogProjector,
++} from "../../gateway/server-methods/models-list-result.js";
++import type { GatewayRequestContext } from "../../gateway/server-methods/types.js";
++import { withPluginMetadataSnapshotScope } from "../../plugins/current-plugin-metadata-snapshot.js";
++import { createPluginCache, withPluginCache } from "../../plugins/plugin-cache.js";
++import { clearPluginMetadataLifecycleCaches } from "../../plugins/plugin-metadata-lifecycle.js";
++import { finalizePluginMetadataSnapshot } from "../../plugins/plugin-metadata-snapshot.js";
++import { createPluginMetadataSnapshotFixture } from "../../plugins/plugin-metadata.test-support.js";
++import { createEmptyPluginRegistry } from "../../plugins/registry-empty.js";
++import { resetPluginRuntimeStateForTest } from "../../plugins/runtime.js";
++import type { ProviderPlugin } from "../../plugins/types.js";
++import { modelsListCommand } from "./list.list-command.js";
++import type { ModelRow } from "./list.types.js";
++
++const mocks = vi.hoisted(() => ({
++  getRuntimePluginRegistryForLoadOptions: vi.fn(),
++}));
++
++// Published catalog reads must not materialize runtime providers. The separate
++// provider activation tests cover preparation and operation-cache freshness.
++vi.mock("../../plugins/providers.runtime.js", async () => {
++  const { createProviderRegistryResolver } =
++    await import("../../plugins/providers.runtime-core.js");
++  return createProviderRegistryResolver({
++    resolveRuntimePluginRegistry: mocks.getRuntimePluginRegistryForLoadOptions,
++    isPluginRegistryLoadInFlight: () => false,
++    loadOpenClawPlugins: () => {
++      throw new Error("model-list projection must not activate a plugin registry");
++    },
++  });
++});
++
++vi.mock("../../plugins/provider-hook-runtime.js", async () => {
++  const { createProviderHookRuntime } = await import("../../plugins/provider-hook-runtime-core.js");
++  const providers = await import("../../plugins/providers.runtime.js");
++  return createProviderHookRuntime(providers);
++});
++
++vi.mock("../../plugins/provider-public-artifacts.js", () => ({
++  resolveBundledProviderPolicySurface: () => null,
++  resolveProviderPolicySurface: () => null,
++}));
++
++type ListView = {
++  name: string;
++  all: boolean;
++  sourceProvider: string;
++  providerFilter?: string;
++  replace?: boolean;
++};
++
++function createConfiguredModel(id: string): ModelDefinitionConfig {
++  return {
++    id,
++    name: `Authored ${id}`,
++    input: ["text", "image"],
++    reasoning: false,
++    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
++    contextWindow: 64_000,
++    maxTokens: 4096,
++  };
++}
++
++async function renderConfiguredRows(modelCount: number, view: ListView, includeDiscovery: boolean) {
++  clearPluginMetadataLifecycleCaches();
++  resetPluginRuntimeStateForTest();
++  let policyMapScans = 0;
++  const models = Array.from({ length: modelCount }, (_, index) =>
++    createConfiguredModel(`model-${index}`),
++  );
++  const modelEntries = new Proxy<Record<string, AgentModelEntryConfig>>(
++    Object.fromEntries(
++      models.map((model, index) => [
++        `${view.sourceProvider}/${model.id}`,
++        index === 0 ? { alias: "Primary" } : {},
++      ]),
++    ),
++    {
++      ownKeys(target) {
++        policyMapScans += 1;
++        return Reflect.ownKeys(target);
++      },
++    },
++  );
++  const providerConfig: ModelProviderConfig = {
++    api: "openai-completions",
++    baseUrl: "https://models.example.test/v1",
++    models,
++  };
++  const cfg: OpenClawConfig = {
++    agents: {
++      defaults: {
++        model: {
++          primary: `${view.sourceProvider}/model-0`,
++          fallbacks: [`${view.sourceProvider}/model-1`],
++        },
++        models: modelEntries,
++      },
++    },
++    models: {
++      mode: view.replace ? "replace" : "merge",
++      providers: {
++        [view.sourceProvider]: providerConfig,
++        other: { ...providerConfig, models: [createConfiguredModel("other-model")] },
++      },
++    },
++  };
++  const operation = createPluginCache();
++  const metadataSnapshot = withPluginCache(operation, () =>
++    finalizePluginMetadataSnapshot({
++      ...createPluginMetadataSnapshotFixture({
++        plugins: [
++          {
++            id: "bench-plugin",
++            providers: ["bench"],
++            modelCatalog: { aliases: { "bench-alias": { provider: "bench" } } },
++          },
++          { id: "other-plugin", providers: ["other"] },
++        ],
++      }),
++      ...(includeDiscovery ? { discovery: { candidates: [], diagnostics: [] } } : {}),
++    }),
++  );
++  const registry = createEmptyPluginRegistry();
++  const normalizeResolvedModel = vi.fn(() => {
++    throw new Error("Published rows must not repeat runtime model normalization");
++  });
++  for (const providerId of ["bench", "other"]) {
++    const provider: ProviderPlugin = {
++      id: providerId,
++      label: providerId,
++      aliases: providerId === "bench" ? ["bench-alias"] : [],
++      auth: [],
++      normalizeResolvedModel,
++    };
++    registry.providers.push({
++      pluginId: `${providerId}-plugin`,
++      provider,
++      source: `/plugins/${providerId}/index.js`,
++    });
++  }
++  mocks.getRuntimePluginRegistryForLoadOptions.mockReturnValue(registry);
++  // The published owner already holds normalized runtime facts; list reads must
++  // preserve them without running normalizeResolvedModel again for every row.
++  const entries: ModelCatalogEntry[] = [
++    ...models.map((model, providerOrder) => ({
++      ...model,
++      provider: "bench",
++      providerOrder,
++      api: providerConfig.api,
++      baseUrl: providerConfig.baseUrl,
++      contextTokens: 32_000,
++    })),
++    {
++      ...createConfiguredModel("other-model"),
++      provider: "other",
++      providerOrder: 0,
++      api: providerConfig.api,
++      baseUrl: providerConfig.baseUrl,
++      contextTokens: 32_000,
++    },
++  ];
++  const snapshot: ModelCatalogSnapshot = { entries, routeVariants: entries };
++  const evaluateModelAuth = vi.fn(() => ({ availability: true, routeResolution: null }));
++  vi.spyOn(modelAuth, "createModelAuthAvailabilityResolver").mockReturnValue({
++    evaluateRuntimeModelAuth: evaluateModelAuth,
++    evaluateModelAuth,
++    providerDiscoveryProviderIds: [],
++    resolveProviderAuthAvailability: () => true,
++    hasSyntheticAuth: () => false,
++  });
++  vi.spyOn(runtimeConfig, "getRuntimeConfig").mockReturnValue(cfg);
++  vi.spyOn(gateway, "isImplicitLocalGatewayTarget").mockResolvedValue(false);
++  const context = {
++    getRuntimeConfig: () => cfg,
++    loadGatewayModelCatalogSnapshot: vi.fn(() => {
++      throw new Error("Published projection must not discover a second catalog");
++    }),
++    logGateway: { debug: vi.fn() },
++  } as unknown as GatewayRequestContext;
++  const projector = createGatewayAgentModelCatalogProjector({
++    cfg,
++    agentId: "main",
++    snapshot,
++    metadataSnapshot,
++    preparedAuthStore: { version: 1, profiles: {} },
++    pluginRegistry: registry,
++    isCurrent: () => true,
++  });
++  vi.spyOn(gateway, "callGateway").mockImplementation(
++    async <T>(request: Parameters<typeof gateway.callGateway>[0]) =>
++      (await buildModelsListResult({
++        source: { kind: "gateway", context },
++        agentId: "main",
++        params: request.params as ModelsListParams,
++        preloadedCatalog: { agentId: "main", config: cfg, snapshot },
++        preloadedOnly: true,
++        catalogProjector: projector,
++      })) as T,
++  );
++  const runtime = {
++    log: vi.fn(),
++    error: vi.fn(),
++    exit: vi.fn(),
++    writeJson: vi.fn(),
++    writeStdout: vi.fn(),
++  };
++  mocks.getRuntimePluginRegistryForLoadOptions.mockClear();
++  await withPluginCache(operation, () =>
++    withPluginMetadataSnapshotScope(
++      metadataSnapshot,
++      () =>
++        modelsListCommand({ all: view.all, provider: view.providerFilter, json: true }, runtime),
++      { trustConfigIdentity: true },
++    ),
++  );
++  expect(runtime.writeJson).toHaveBeenCalledOnce();
++  const rows = runtime.writeJson.mock.calls[0]![0].models as ModelRow[];
++  expect(gateway.callGateway).toHaveBeenCalledWith(
++    expect.objectContaining({
++      method: "models.list",
++      params: expect.objectContaining({
++        view: view.all || view.providerFilter ? "all" : "default",
++        includeDetails: true,
++        ...(view.providerFilter ? { provider: view.providerFilter } : {}),
++      }),
++    }),
++  );
++  expect(mocks.getRuntimePluginRegistryForLoadOptions).not.toHaveBeenCalled();
++  expect(normalizeResolvedModel).not.toHaveBeenCalled();
++
++  const expectedKeys = models.map((model) => `bench/${model.id}`);
++  // Default lists agent-configured refs; --all also includes provider inventory.
++  if (view.all && !view.providerFilter) {
++    expectedKeys.push("other/other-model");
++  }
++  expect(rows.map((row) => row.key)).toEqual(expectedKeys);
++  expect(rows).toEqual(
++    expectedKeys.map((key) =>
++      expect.objectContaining({
++        name: `Authored ${key.split("/")[1]}`,
++        input: "text+image",
++        contextWindow: 64_000,
++        contextTokens: 32_000,
++        available: true,
++      }),
++    ),
++  );
++  expect(rows[0]?.tags).toEqual(["default", "configured", "alias:Primary"]);
++  expect(rows[1]?.tags).toEqual(["fallback#1", "configured"]);
++  if (view.replace) {
++    expect(evaluateModelAuth).toHaveBeenCalledWith(
++      "bench",
++      expect.objectContaining({ modelId: "model-0" }),
++    );
++  }
++  vi.restoreAllMocks();
++  return policyMapScans;
++}
++
++afterEach(() => {
++  vi.restoreAllMocks();
++  clearPluginMetadataLifecycleCaches();
++  resetPluginRuntimeStateForTest();
++  vi.clearAllMocks();
++});
++
++describe.each([
++  { name: "complete metadata", includeDiscovery: true },
++  { name: "manifest-only metadata", includeDiscovery: false },
++])("configured model-list activation fanout with $name", ({ includeDiscovery }) => {
++  it.each<ListView>([
++    { name: "default", all: false, sourceProvider: "bench" },
++    { name: "all", all: true, sourceProvider: "bench" },
++    {
++      name: "provider alias",
++      all: true,
++      sourceProvider: "bench-alias",
++      providerFilter: "bench-alias",
++      replace: true,
++    },
++  ])("bounds repeated model-policy scans while preserving the $name view", async (view) => {
++    const small = await renderConfiguredRows(4, view, includeDiscovery);
++    const large = await renderConfiguredRows(16, view, includeDiscovery);
++
++    expect(small).toBeGreaterThan(0);
++    // Four times as many refs may enlarge policy preparation, but must not
++    // multiply its scans by the number of rows sharing the same provider owner.
++    expect(large).toBeLessThanOrEqual(small * 5);
++  });
++});
+diff --git a/src/config/plugin-auto-enable.apply.ts b/src/config/plugin-auto-enable.apply.ts
+index 266491a1..9cb5f71c 100644
+--- a/src/config/plugin-auto-enable.apply.ts
++++ b/src/config/plugin-auto-enable.apply.ts
+@@ -2,6 +2,7 @@
+ import type { AmbientEnvTriggerPolicy } from "../channels/config-presence.js";
+ import type { PluginDiscoveryResult } from "../plugins/discovery.js";
+ import type { PluginManifestRegistry } from "../plugins/manifest-registry.js";
++import { getScopedPluginCache } from "../plugins/plugin-cache.js";
+ import { registerPluginMetadataProcessMemoLifecycleClear } from "../plugins/plugin-metadata-lifecycle.js";
+ import { detectPluginAutoEnableCandidates } from "./plugin-auto-enable.detect.js";
+ import { materializePluginAutoEnableCandidatesInternal } from "./plugin-auto-enable.materialize.js";
+@@ -29,10 +30,13 @@ let stableFingerprintMemo = new WeakMap<object, string>();
+ 
+ // Metadata arrays use replacement snapshots; lifecycle clear refreshes their identity memo.
+ // Config/env identity is already enforced by the nested same-turn cache.
+-registerPluginMetadataProcessMemoLifecycleClear(() => {
+-  stableFingerprintMemo = new WeakMap();
+-  sameTurnApplyCache = undefined;
+-});
++registerPluginMetadataProcessMemoLifecycleClear(
++  () => {
++    stableFingerprintMemo = new WeakMap();
++    sameTurnApplyCache = undefined;
++  },
++  { owner: "operation" },
++);
+ 
+ function scheduleSameTurnApplyCacheClear(): void {
+   if (sameTurnApplyCacheClearScheduled) {
+@@ -83,13 +87,13 @@ function stableFingerprintValue(value: unknown): string {
+ }
+ 
+ function createPluginAutoEnableCacheEntry(params: {
+-  discovery: PluginDiscoveryResult;
++  discovery?: PluginDiscoveryResult;
+   manifestRegistry: PluginManifestRegistry;
+   result: PluginAutoEnableResult;
+   ambientEnvTriggers: AmbientEnvTriggerPolicy;
+ }): PluginAutoEnableCacheEntry {
+   return {
+-    discoveryFingerprint: stableFingerprintValue(params.discovery.candidates),
++    discoveryFingerprint: stableFingerprintValue(params.discovery?.candidates),
+     registryFingerprint: stableFingerprintValue(params.manifestRegistry.plugins),
+     ambientEnvTriggers: params.ambientEnvTriggers,
+     result: params.result,
+@@ -98,12 +102,12 @@ function createPluginAutoEnableCacheEntry(params: {
+ 
+ function isPluginAutoEnableCacheEntryFresh(params: {
+   entry: PluginAutoEnableCacheEntry;
+-  discovery: PluginDiscoveryResult;
++  discovery?: PluginDiscoveryResult;
+   manifestRegistry: PluginManifestRegistry;
+   ambientEnvTriggers: AmbientEnvTriggerPolicy;
+ }): boolean {
+   return (
+-    params.entry.discoveryFingerprint === stableFingerprintValue(params.discovery.candidates) &&
++    params.entry.discoveryFingerprint === stableFingerprintValue(params.discovery?.candidates) &&
+     params.entry.registryFingerprint === stableFingerprintValue(params.manifestRegistry.plugins) &&
+     params.entry.ambientEnvTriggers === params.ambientEnvTriggers
+   );
+@@ -148,7 +152,12 @@ export function applyPluginAutoEnable(params: {
+   ambientEnvTriggers?: AmbientEnvTriggerPolicy;
+ }): PluginAutoEnableResult {
+   const config = params.config;
+-  if (config && typeof config === "object" && params.manifestRegistry && params.discovery) {
++  const operation = getScopedPluginCache();
++  // Persisted manifest snapshots omit discovery. Its implicit facts are still
++  // stable within one operation, but must never share a process-scoped result.
++  const discoveryKey =
++    params.discovery ?? (operation?.kind === "operation" ? operation : undefined);
++  if (config && typeof config === "object" && params.manifestRegistry && discoveryKey) {
+     const env = params.env ?? process.env;
+     const ambientEnvTriggers = params.ambientEnvTriggers ?? "allow";
+     const envCache = getOrCreateWeakMap(
+@@ -166,7 +175,7 @@ export function applyPluginAutoEnable(params: {
+       params.manifestRegistry,
+       () => new WeakMap<object, PluginAutoEnableCacheEntry>(),
+     );
+-    const cached = discoveryCache.get(params.discovery);
++    const cached = discoveryCache.get(discoveryKey);
+     if (
+       cached &&
+       isPluginAutoEnableCacheEntryFresh({
+@@ -186,7 +195,7 @@ export function applyPluginAutoEnable(params: {
+       manifestRegistry: params.manifestRegistry,
+     });
+     discoveryCache.set(
+-      params.discovery,
++      discoveryKey,
+       createPluginAutoEnableCacheEntry({
+         discovery: params.discovery,
+         manifestRegistry: params.manifestRegistry,
+diff --git a/src/config/plugin-auto-enable.core.test.ts b/src/config/plugin-auto-enable.core.test.ts
+index dcf38d49..9df871e2 100644
+--- a/src/config/plugin-auto-enable.core.test.ts
++++ b/src/config/plugin-auto-enable.core.test.ts
+@@ -6,7 +6,11 @@ import { setCurrentPluginMetadataSnapshot } from "../plugins/current-plugin-meta
+ import type { PluginCandidate, PluginDiscoveryResult } from "../plugins/discovery.js";
+ import { loadPluginManifest } from "../plugins/manifest.js";
+ import { initializeNativeSessionCatalogPreferences } from "../plugins/native-session-catalog-config.js";
+-import { clearPluginMetadataLifecycleCaches } from "../plugins/plugin-metadata-lifecycle.js";
++import { createPluginCache, withPluginCache } from "../plugins/plugin-cache.js";
++import {
++  clearPluginMetadataLifecycleCaches,
++  retainGatewayPluginMetadata,
++} from "../plugins/plugin-metadata-lifecycle.js";
+ import {
+   applyPluginAutoEnable,
+   detectPluginAutoEnableCandidates,
+@@ -1276,96 +1280,129 @@ describe("applyPluginAutoEnable core", () => {
+     expect(second.config).toEqual(first.config);
+   });
+ 
+-  it("reuses same-turn auto-enable results for identical fanout inputs", async () => {
+-    setupRegistryMock.resolvePluginSetupAutoEnableReasons.mockClear();
+-    const manifestRegistry = makeRegistry([{ id: "browser", channels: [] }]);
+-    const config: OpenClawConfig = {
+-      plugins: {
+-        entries: {
+-          browser: {
+-            config: {},
++  it.each([
++    { name: "explicit discovery", kind: "process" as const, discovery: emptyDiscovery },
++    { name: "operation-owned discovery", kind: "operation" as const, discovery: undefined },
++  ])("reuses same-turn auto-enable results with $name", async ({ kind, discovery }) => {
++    await withPluginCache(createPluginCache({ kind }), async () => {
++      setupRegistryMock.resolvePluginSetupAutoEnableReasons.mockClear();
++      const manifestRegistry = makeRegistry([{ id: "browser", channels: [] }]);
++      const config: OpenClawConfig = {
++        plugins: {
++          entries: {
++            browser: {
++              config: {},
++            },
+           },
+         },
+-      },
+-    };
++      };
+ 
+-    const first = applyPluginAutoEnable({
+-      config,
+-      discovery: emptyDiscovery,
+-      env,
+-      manifestRegistry,
+-    });
+-    const second = applyPluginAutoEnable({
+-      config,
+-      discovery: emptyDiscovery,
+-      env,
+-      manifestRegistry,
+-    });
++      const first = applyPluginAutoEnable({
++        config,
++        discovery,
++        env,
++        manifestRegistry,
++      });
++      const second = applyPluginAutoEnable({
++        config,
++        discovery,
++        env,
++        manifestRegistry,
++      });
+ 
+-    expect(second).toBe(first);
+-    expect(setupRegistryMock.resolvePluginSetupAutoEnableReasons).toHaveBeenCalledTimes(1);
++      expect(second).toBe(first);
++      expect(setupRegistryMock.resolvePluginSetupAutoEnableReasons).toHaveBeenCalledTimes(1);
+ 
+-    await new Promise<void>((resolve) => {
+-      setImmediate(resolve);
+-    });
+-    const third = applyPluginAutoEnable({
+-      config,
+-      discovery: emptyDiscovery,
+-      env,
+-      manifestRegistry,
+-    });
++      await new Promise<void>((resolve) => {
++        setImmediate(resolve);
++      });
++      const third = applyPluginAutoEnable({
++        config,
++        discovery,
++        env,
++        manifestRegistry,
++      });
+ 
+-    expect(third).not.toBe(first);
+-    expect(third).toEqual(first);
+-    expect(setupRegistryMock.resolvePluginSetupAutoEnableReasons).toHaveBeenCalledTimes(2);
++      expect(third).not.toBe(first);
++      expect(third).toEqual(first);
++      expect(setupRegistryMock.resolvePluginSetupAutoEnableReasons).toHaveBeenCalledTimes(2);
++    });
+   });
+ 
+-  it("fingerprints identical metadata snapshots once per plugin metadata lifecycle", () => {
+-    const traversals = { candidates: 0, plugins: 0 };
+-    const config: OpenClawConfig = {};
+-    const envSnapshot = makeIsolatedEnv();
+-    const discovery: PluginDiscoveryResult = {
+-      candidates: new Proxy([], {
+-        get: (target, property, receiver) => {
+-          if (property === "map") {
+-            traversals.candidates += 1;
+-          }
+-          return Reflect.get(target, property, receiver);
+-        },
+-      }),
+-      diagnostics: [],
++  it("does not share implicit discovery results across operations or process-scoped calls", () => {
++    const params = {
++      config: { channels: { apn: { someKey: "value" } } },
++      env,
++      manifestRegistry: makeRegistry([{ id: "apn-plugin", channels: ["apn"] }]),
+     };
+-    const manifestRegistry = makeRegistry([]);
+-    manifestRegistry.plugins = new Proxy(manifestRegistry.plugins, {
+-      get: (target, property, receiver) => {
+-        if (property === "map") {
+-          traversals.plugins += 1;
+-        }
+-        return Reflect.get(target, property, receiver);
+-      },
+-    });
++    const first = withPluginCache(createPluginCache(), () => applyPluginAutoEnable(params));
++    const second = withPluginCache(createPluginCache(), () => applyPluginAutoEnable(params));
++    expect(first.config.plugins?.entries?.["apn-plugin"]?.enabled).toBe(true);
++    expect(second).toEqual(first);
++    expect(second).not.toBe(first);
+ 
+-    const first = applyPluginAutoEnable({
+-      config,
+-      discovery,
+-      env: envSnapshot,
+-      manifestRegistry,
++    withPluginCache(createPluginCache({ kind: "process" }), () => {
++      const processFirst = applyPluginAutoEnable(params);
++      expect(processFirst).toEqual(first);
++      expect(applyPluginAutoEnable(params)).not.toBe(processFirst);
+     });
+-    const firstTraversalCounts = { ...traversals };
++  });
+ 
+-    for (let index = 0; index < 20; index += 1) {
+-      expect(applyPluginAutoEnable({ config, discovery, env: envSnapshot, manifestRegistry })).toBe(
+-        first,
+-      );
+-    }
+-    expect(traversals).toEqual(firstTraversalCounts);
++  it.each([false, true])(
++    "fingerprints metadata once until lifecycle clear (active Gateway=%s)",
++    async (activeGateway) => {
++      const owner = activeGateway ? retainGatewayPluginMetadata() : undefined;
++      owner?.publish(undefined);
++      try {
++        const traversals = { candidates: 0, plugins: 0 };
++        const config: OpenClawConfig = {};
++        const envSnapshot = makeIsolatedEnv();
++        const discovery: PluginDiscoveryResult = {
++          candidates: new Proxy([], {
++            get: (target, property, receiver) => {
++              if (property === "map") {
++                traversals.candidates += 1;
++              }
++              return Reflect.get(target, property, receiver);
++            },
++          }),
++          diagnostics: [],
++        };
++        const manifestRegistry = makeRegistry([]);
++        manifestRegistry.plugins = new Proxy(manifestRegistry.plugins, {
++          get: (target, property, receiver) => {
++            if (property === "map") {
++              traversals.plugins += 1;
++            }
++            return Reflect.get(target, property, receiver);
++          },
++        });
++
++        const first = applyPluginAutoEnable({
++          config,
++          discovery,
++          env: envSnapshot,
++          manifestRegistry,
++        });
++        const firstTraversalCounts = { ...traversals };
++
++        for (let index = 0; index < 20; index += 1) {
++          expect(
++            applyPluginAutoEnable({ config, discovery, env: envSnapshot, manifestRegistry }),
++          ).toBe(first);
++        }
++        expect(traversals).toEqual(firstTraversalCounts);
+ 
+-    clearPluginMetadataLifecycleCaches();
+-    applyPluginAutoEnable({ config, discovery, env: envSnapshot, manifestRegistry });
++        clearPluginMetadataLifecycleCaches();
++        applyPluginAutoEnable({ config, discovery, env: envSnapshot, manifestRegistry });
+ 
+-    expect(traversals.candidates).toBeGreaterThan(firstTraversalCounts.candidates);
+-    expect(traversals.plugins).toBeGreaterThan(firstTraversalCounts.plugins);
+-  });
++        expect(traversals.candidates).toBeGreaterThan(firstTraversalCounts.candidates);
++        expect(traversals.plugins).toBeGreaterThan(firstTraversalCounts.plugins);
++      } finally {
++        await owner?.close();
++      }
++    },
++  );
+ 
+   it("does not reuse same-turn results for omitted metadata after current snapshot replacement", () => {
+     const config: OpenClawConfig = {
+diff --git a/src/config/schema.help.agents.ts b/src/config/schema.help.agents.ts
+index 949da0f8..7a3fe48d 100644
+--- a/src/config/schema.help.agents.ts
++++ b/src/config/schema.help.agents.ts
+@@ -226,6 +226,8 @@ export const AGENT_FIELD_HELP: Record<string, string> = {
+     "Optional idle eviction for OpenClaw session MCP runtimes in milliseconds. Unset or 0 keeps runtimes alive until session cleanup or Gateway shutdown. Positive values round down; active leases and pending acquisitions prevent eviction. Run-owned runtimes still retire when their one-shot run ends.",
+   "mcp.servers":
+     "Named MCP server definitions. OpenClaw stores them in its own config and runtime adapters decide which transports are supported at execution time.",
++  "mcp.servers.*.allowPrivateNetwork":
++    "Allow this HTTP MCP server to resolve or redirect to private, loopback, or link-local networks. Use only for trusted local MCP endpoints; disabled by default.",
+   "mcp.servers.*.codex":
+     "OpenClaw projection metadata for Codex app-server threads only. It does not affect ACP sessions or generic Codex harness config. Omit this block to keep the server available to every Codex app-server agent with Codex's default MCP approval behavior.",
+   "mcp.servers.*.toolFilter":
+diff --git a/src/config/schema.labels.ts b/src/config/schema.labels.ts
+index b000f94d..917ac9ca 100644
+--- a/src/config/schema.labels.ts
++++ b/src/config/schema.labels.ts
+@@ -617,6 +617,7 @@ export const FIELD_LABELS: Record<string, string> = {
+   "mcp.servers.*.supportsParallelToolCalls": "MCP Parallel Tool Calls",
+   "mcp.servers.*.supports_parallel_tool_calls": "MCP Parallel Tool Calls",
+   "mcp.servers.*.sslVerify": "MCP TLS Verification",
++  "mcp.servers.*.allowPrivateNetwork": "MCP Allow Private Network",
+   "mcp.servers.*.ssl_verify": "MCP TLS Verification",
+   "mcp.servers.*.clientCert": "MCP Client Certificate",
+   "mcp.servers.*.client_cert": "MCP Client Certificate",
+diff --git a/src/config/schema.test.ts b/src/config/schema.test.ts
+index 1f7a2dd8..e9a2400f 100644
+--- a/src/config/schema.test.ts
++++ b/src/config/schema.test.ts
+@@ -213,6 +213,7 @@ describe("config schema", () => {
+     expect(serversNode?.additionalProperties?.properties).toHaveProperty("auth");
+     expect(serversNode?.additionalProperties?.properties).toHaveProperty("oauth");
+     expect(serversNode?.additionalProperties?.properties).toHaveProperty("sslVerify");
++    expect(serversNode?.additionalProperties?.properties).toHaveProperty("allowPrivateNetwork");
+     expect(serversNode?.additionalProperties?.properties).toHaveProperty("clientCert");
+     expect(serversNode?.additionalProperties?.properties).toHaveProperty("toolFilter");
+     expect(serversNode?.additionalProperties?.properties).toHaveProperty("codex");
+diff --git a/src/config/zod-schema.mcp-server.ts b/src/config/zod-schema.mcp-server.ts
+index a1d3d04a..08bd793e 100644
+--- a/src/config/zod-schema.mcp-server.ts
++++ b/src/config/zod-schema.mcp-server.ts
+@@ -47,6 +47,8 @@ export const McpServerSchema = z
+         clientMetadataUrl: McpOAuthClientMetadataUrlSchema.optional(),
+       })
+       .optional(),
++    /** Allow this trusted HTTP MCP server, including redirects, to reach private networks. */
++    allowPrivateNetwork: z.boolean().optional(),
+     sslVerify: z.boolean().optional(),
+     clientCert: z.string().optional(),
+     clientKey: z.string().optional(),
+diff --git a/src/flows/model-picker.ts b/src/flows/model-picker.ts
+index e9d82e3b..c12d0936 100644
+--- a/src/flows/model-picker.ts
++++ b/src/flows/model-picker.ts
+@@ -7,6 +7,10 @@ import {
+   resolveDefaultAgentDir,
+ } from "../agents/agent-scope.js";
+ import { DEFAULT_MODEL, DEFAULT_PROVIDER } from "../agents/defaults.js";
++import {
++  DETERMINISTIC_GATEWAY_MODEL_REF,
++  DETERMINISTIC_NOTE_MODEL_REF,
++} from "../agents/deterministic-gateway-model.js";
+ import { resolveAgentHarnessPolicy } from "../agents/harness/policy.js";
+ import { loadPreparedModelCatalogView } from "../agents/model-catalog-view.js";
+ import {
+@@ -56,6 +60,16 @@ export { applyPrimaryModel } from "../plugins/provider-model-primary.js";
+ const KEEP_VALUE = "__keep__";
+ const MANUAL_VALUE = "__manual__";
+ const BROWSE_VALUE = "__browse__";
++function addDeterministicModelOptions(options: WizardSelectOption[]) {
++  for (const [value, label] of [
++    [DETERMINISTIC_GATEWAY_MODEL_REF, t("wizard.model.deterministicGateway")],
++    [DETERMINISTIC_NOTE_MODEL_REF, t("wizard.model.deterministicNote")],
++  ] as const) {
++    if (!options.some((option) => option.value === value)) {
++      options.push({ value, label });
++    }
++  }
++}
+ const PROVIDER_FILTER_THRESHOLD = 30;
+ const EMPTY_LITERAL_PREFIX_PROVIDERS = new Set<string>();
+ type ModelRouteRuntimeResolver = (params: {
+@@ -698,6 +712,7 @@ export async function promptDefaultModel(
+       label: t("wizard.model.browseAll"),
+       hint: t("wizard.model.loadsProviderCatalogs"),
+     });
++    addDeterministicModelOptions(options);
+ 
+     const selection = await params.prompter.select({
+       message: params.message ?? t("wizard.model.defaultModel"),
+@@ -743,17 +758,13 @@ export async function promptDefaultModel(
+         hint: t("wizard.model.current"),
+       });
+     }
+-    if (options.length === 0) {
+-      return promptManualModel({
+-        prompter: params.prompter,
+-        allowBlank: allowKeep,
+-        initialValue: configuredRaw || resolvedKey || undefined,
+-      });
+-    }
++    addDeterministicModelOptions(options);
+     const selection = await params.prompter.select({
+       message: params.message ?? t("wizard.model.defaultModel"),
+       options,
+-      initialValue: allowKeep ? KEEP_VALUE : configuredKey || MANUAL_VALUE,
++      initialValue: allowKeep
++        ? KEEP_VALUE
++        : configuredKey || (includeManual ? MANUAL_VALUE : DETERMINISTIC_GATEWAY_MODEL_REF),
+       searchable: false,
+     });
+     if (selection === KEEP_VALUE) {
+@@ -789,11 +800,7 @@ export async function promptDefaultModel(
+   }
+   const catalog = catalogSnapshot.entries;
+   if (catalog.length === 0) {
+-    return promptManualModel({
+-      prompter: params.prompter,
+-      allowBlank: allowKeep,
+-      initialValue: configuredRaw || resolvedKey || undefined,
+-    });
++    return promptDefaultModel({ ...params, loadCatalog: false });
+   }
+ 
+   const aliasIndex = buildModelAliasIndex({
+@@ -822,11 +829,7 @@ export async function promptDefaultModel(
+     hasAuth,
+   });
+   if (models.length === 0) {
+-    return promptManualModel({
+-      prompter: params.prompter,
+-      allowBlank: allowKeep,
+-      initialValue: configuredRaw || resolvedKey || undefined,
+-    });
++    return promptDefaultModel({ ...params, loadCatalog: false });
+   }
+ 
+   const isVisibleProvider = createModelPickerVisibleProviderPredicate({
+@@ -844,11 +847,7 @@ export async function promptDefaultModel(
+     isVisibleProvider,
+   });
+   if (filteredModels.length === 0) {
+-    return promptManualModel({
+-      prompter: params.prompter,
+-      allowBlank: allowKeep,
+-      initialValue: configuredRaw || resolvedKey || undefined,
+-    });
++    return promptDefaultModel({ ...params, loadCatalog: false });
+   }
+   const matchesPreferredProvider = preferredProvider
+     ? createPreferredProviderMatcher({
+@@ -914,6 +913,7 @@ export async function promptDefaultModel(
+     });
+   }
+ 
++  addDeterministicModelOptions(options);
+   const firstPreferredModel =
+     preferredProvider && hasPreferredProvider
+       ? filteredModels.find((entry) => matchesPreferredProvider?.(entry.provider))
+@@ -951,6 +951,12 @@ export async function promptDefaultModel(
+     });
+   }
+ 
++  if (
++    selectedValue === DETERMINISTIC_GATEWAY_MODEL_REF ||
++    selectedValue === DETERMINISTIC_NOTE_MODEL_REF
++  ) {
++    return { model: selectedValue };
++  }
+   const providerPluginResult = await maybeHandleProviderPluginSelection({
+     selection: selectedValue,
+     cfg,
+diff --git a/src/gateway/server-methods/models-list-result.ts b/src/gateway/server-methods/models-list-result.ts
+index 02e45f62..27a1b2e4 100644
+--- a/src/gateway/server-methods/models-list-result.ts
++++ b/src/gateway/server-methods/models-list-result.ts
+@@ -499,11 +499,14 @@ export async function prepareModelsListResult(
+     cfg,
+     agentId,
+     defaultModel,
+-    canonicalizeRef: (ref) => ({
+-      ...ref,
+-      model:
+-        resolveProviderModelCatalogId({ provider: ref.provider, modelId: ref.model }) ?? ref.model,
+-    }),
++    canonicalizeRef: (ref) => {
++      const provider = normalizeProvider(ref.provider);
++      return {
++        ...ref,
++        provider,
++        model: resolveProviderModelCatalogId({ provider, modelId: ref.model }) ?? ref.model,
++      };
++    },
+     ...RUNTIME_MODEL_VISIBILITY_NORMALIZATION,
+     manifestPlugins: metadataSnapshot,
+   }).byKey;
+diff --git a/src/plugins/before-agent-reply.test.ts b/src/plugins/before-agent-reply.test.ts
+index 21e3921a..8525cfa4 100644
+--- a/src/plugins/before-agent-reply.test.ts
++++ b/src/plugins/before-agent-reply.test.ts
+@@ -1,4 +1,5 @@
+ import { beforeEach, describe, expect, it, vi } from "vitest";
++import { DETERMINISTIC_GATEWAY_REPLY } from "../agents/deterministic-gateway-model.js";
+ import {
+   buildHandledBeforeAgentReplyPayloads,
+   runBeforeAgentReplyForTurn,
+@@ -8,10 +9,12 @@ import {
+ const hookRunner = vi.hoisted(() => ({
+   hasHooks: vi.fn(),
+   runBeforeAgentReply: vi.fn(),
++  plugins: [] as Array<{ id: string; status: string }>,
+ }));
+ 
+ vi.mock("./hook-runner-global.js", () => ({
+   getGlobalHookRunner: () => hookRunner,
++  getGlobalPluginRegistry: () => ({ plugins: hookRunner.plugins }),
+ }));
+ 
+ function runHook(runId: string) {
+@@ -27,6 +30,7 @@ describe("before_agent_reply runner boundary", () => {
+   beforeEach(() => {
+     hookRunner.hasHooks.mockReset().mockReturnValue(true);
+     hookRunner.runBeforeAgentReply.mockReset().mockResolvedValue(undefined);
++    hookRunner.plugins = [];
+   });
+ 
+   it("preserves the complete reply payload", () => {
+@@ -40,6 +44,103 @@ describe("before_agent_reply runner boundary", () => {
+     expect(buildHandledBeforeAgentReplyPayloads(reply)).toEqual([reply]);
+   });
+ 
++  it.each([true, false])(
++    "checkpoints the deterministic reply when hooks are present: %s",
++    async (hasHooks) => {
++      hookRunner.hasHooks.mockReturnValue(hasHooks);
++      const beforeDispatch = vi.fn(async () => undefined);
++      const afterDispatch = vi.fn(async (result) => result);
++      const result = await withBeforeAgentReplyObserver({ beforeDispatch, afterDispatch }, () =>
++        runBeforeAgentReplyForTurn({
++          runId: `dummy-${hasHooks}`,
++          trigger: "user",
++          event: { cleanedBody: "hi" },
++          context: { modelProviderId: "dummy", modelId: "dummy" },
++        }),
++      );
++      expect(result).toEqual({ handled: true, reply: { text: DETERMINISTIC_GATEWAY_REPLY } });
++      expect(beforeDispatch).toHaveBeenCalledOnce();
++      expect(afterDispatch).toHaveBeenCalledWith(result);
++      expect(hookRunner.runBeforeAgentReply).toHaveBeenCalledTimes(hasHooks ? 1 : 0);
++    },
++  );
++
++  it.each([true, false])("reports the NOTE installation state: %s", async (installed) => {
++    if (installed) hookRunner.plugins = [{ id: "note", status: "loaded" }];
++    const result = await runBeforeAgentReplyForTurn({
++      runId: `note-${installed}`,
++      trigger: "user",
++      event: { cleanedBody: "hi" },
++      context: { modelProviderId: "dummy", modelId: "note" },
++    });
++    expect(result).toEqual({
++      handled: true,
++      reply: {
++        text: installed
++          ? "NOTE ✅"
++          : "NOTE is not installed. Please install: https://github.com/safrano9999/NOTE/releases/latest/download/note-latest.zip",
++      },
++    });
++  });
++
++  it("preserves a NOTE hook claim and the original user media and location", async () => {
++    const reply = { text: "saved", channelData: { note: true } };
++    hookRunner.runBeforeAgentReply.mockResolvedValue({ handled: true, reply });
++    const structuredContext = [{ label: "location", payload: { custom: true } }];
++    const result = await withBeforeAgentReplyObserver(
++      {
++        inboundContext: {
++          commandText: "  save this\nplease ",
++          RawBody: "not command text",
++          media: [
++            { path: "" },
++            { path: "/tmp/photo.jpg", contentType: "image/jpeg", workspaceDir: "/tmp/media" },
++          ],
++          LocationLat: 12.3,
++          LocationLon: 45.6,
++          LocationAccuracy: 8,
++          LocationName: "Home",
++          LocationAddress: "Main Street",
++          LocationSource: "telegram",
++          LocationIsLive: true,
++          LocationCaption: "pin",
++          ChannelStructuredContext: structuredContext,
++        },
++        beforeDispatch: async () => undefined,
++        afterDispatch: async (value) => value,
++      },
++      () =>
++        runBeforeAgentReplyForTurn({
++          runId: "note-claimed-media",
++          trigger: "user",
++          event: { cleanedBody: "augmented prompt" },
++          context: { modelProviderId: "dummy", modelId: "note" },
++        }),
++    );
++    expect(result).toEqual({ handled: true, reply });
++    expect(hookRunner.runBeforeAgentReply).toHaveBeenCalledWith(
++      {
++        cleanedBody: "augmented prompt",
++        userText: "save this\nplease",
++        mediaPaths: ["/tmp/photo.jpg"],
++        mediaTypes: ["image/jpeg"],
++        mediaWorkspaceDir: "/tmp/media",
++        location: {
++          latitude: 12.3,
++          longitude: 45.6,
++          accuracy: 8,
++          name: "Home",
++          address: "Main Street",
++          source: "telegram",
++          isLive: true,
++          caption: "pin",
++        },
++        structuredContext,
++      },
++      { modelProviderId: "dummy", modelId: "note", trigger: "user" },
++    );
++  });
++
+   it.each([
+     { runId: "missing", context: { runId: "missing" } },
+     { runId: "mismatch", context: { runId: "mismatch", trigger: "heartbeat" } },
+diff --git a/src/plugins/before-agent-reply.ts b/src/plugins/before-agent-reply.ts
+index 623401bf..afcf3b68 100644
+--- a/src/plugins/before-agent-reply.ts
++++ b/src/plugins/before-agent-reply.ts
+@@ -1,9 +1,16 @@
+ import { AsyncLocalStorage } from "node:async_hooks";
++import { normalizeOptionalString } from "@openclaw/normalization-core/string-coerce";
++import {
++  DETERMINISTIC_GATEWAY_REPLY,
++  isDeterministicGatewayModel,
++  isDeterministicNoteModel,
++} from "../agents/deterministic-gateway-model.js";
+ import type { ReplyPayload } from "../auto-reply/reply-payload.js";
++import type { TemplateContext } from "../auto-reply/templating.js";
+ import { SILENT_REPLY_TOKEN } from "../auto-reply/tokens.js";
+ import { runOncePerAgentRun } from "../infra/agent-events.js";
+ import { resolveGlobalSingleton } from "../shared/global-singleton.js";
+-import { getGlobalHookRunner } from "./hook-runner-global.js";
++import { getGlobalHookRunner, getGlobalPluginRegistry } from "./hook-runner-global.js";
+ import type {
+   PluginHookAgentContext,
+   PluginHookBeforeAgentReplyEvent,
+@@ -14,6 +21,7 @@ import { isPluginHookAgentTrigger } from "./hook-types.js";
+ const BEFORE_AGENT_REPLY_OBSERVER_KEY = Symbol.for("openclaw.beforeAgentReply.observer");
+ 
+ type BeforeAgentReplyObserver = {
++  inboundContext?: TemplateContext;
+   beforeDispatch: () => Promise<boolean | void>;
+   afterDispatch: (
+     result: PluginHookBeforeAgentReplyResult | undefined,
+@@ -55,7 +63,12 @@ export function runBeforeAgentReplyForTurn(params: {
+   const context = { ...params.context, trigger };
+   return runOncePerAgentRun(params.runId, "before_agent_reply", async () => {
+     const hookRunner = getGlobalHookRunner();
+-    if (!hookRunner?.hasHooks("before_agent_reply", context)) {
++    const hasHooks = hookRunner?.hasHooks("before_agent_reply", context);
++    const deterministic = isDeterministicGatewayModel(
++      context.modelProviderId ?? "",
++      context.modelId ?? "",
++    );
++    if (!hasHooks && !deterministic) {
+       return undefined;
+     }
+     const observerScope = beforeAgentReplyObserver.getStore();
+@@ -72,7 +85,58 @@ export function runBeforeAgentReplyForTurn(params: {
+       return undefined;
+     }
+     params.onDispatch?.();
+-    let result = await hookRunner.runBeforeAgentReply(params.event, context);
++    const inbound = observer?.inboundContext;
++    const userText =
++      normalizeOptionalString(inbound?.commandText) ??
++      normalizeOptionalString(inbound?.CommandBody) ??
++      normalizeOptionalString(inbound?.RawBody) ??
++      normalizeOptionalString(inbound?.BodyForCommands);
++    const mediaPaths = inbound?.media
++      ?.map((entry) => entry.path)
++      .filter((value): value is string => typeof value === "string" && Boolean(value.trim()));
++    const mediaTypes = inbound?.media
++      ?.map((entry) => entry.contentType ?? entry.kind)
++      .filter((value): value is string => typeof value === "string" && Boolean(value.trim()));
++    const mediaWorkspaceDir = inbound?.media?.find((entry) => entry.workspaceDir)?.workspaceDir;
++    const structuredContext =
++      inbound?.ChannelStructuredContext ?? inbound?.UntrustedStructuredContext;
++    const event: PluginHookBeforeAgentReplyEvent = {
++      ...params.event,
++      ...(userText ? { userText } : {}),
++      ...(inbound
++        ? {
++            ...(mediaPaths?.length ? { mediaPaths } : {}),
++            ...(mediaTypes?.length ? { mediaTypes } : {}),
++            ...(mediaWorkspaceDir ? { mediaWorkspaceDir } : {}),
++            ...(typeof inbound.LocationLat === "number" && typeof inbound.LocationLon === "number"
++              ? {
++                  location: {
++                    latitude: inbound.LocationLat,
++                    longitude: inbound.LocationLon,
++                    accuracy: inbound.LocationAccuracy,
++                    name: inbound.LocationName,
++                    address: inbound.LocationAddress,
++                    source: inbound.LocationSource,
++                    isLive: inbound.LocationIsLive,
++                    caption: inbound.LocationCaption,
++                  },
++                }
++              : {}),
++            ...(structuredContext?.length ? { structuredContext } : {}),
++          }
++        : {}),
++    };
++    let result = hasHooks ? await hookRunner!.runBeforeAgentReply(event, context) : undefined;
++    if (!result?.handled && deterministic) {
++      const text = isDeterministicNoteModel(context.modelProviderId ?? "", context.modelId ?? "")
++        ? getGlobalPluginRegistry()?.plugins.some(
++            (plugin) => plugin.id === "note" && plugin.status === "loaded",
++          )
++          ? "NOTE ✅"
++          : "NOTE is not installed. Please install: https://github.com/safrano9999/NOTE/releases/latest/download/note-latest.zip"
++        : DETERMINISTIC_GATEWAY_REPLY;
++      result = { handled: true, reply: { text } };
++    }
+     if (!result?.handled) {
+       params.onDeclined?.();
+     }
+diff --git a/src/plugins/hook-types.ts b/src/plugins/hook-types.ts
+index 1f6696ff..2754185b 100644
+--- a/src/plugins/hook-types.ts
++++ b/src/plugins/hook-types.ts
+@@ -360,6 +360,21 @@ export type PluginHookContextWindowSource =
+ 
+ export type PluginHookBeforeAgentReplyEvent = {
+   cleanedBody: string;
++  userText?: string;
++  mediaPaths?: string[];
++  mediaTypes?: string[];
++  mediaWorkspaceDir?: string;
++  location?: {
++    latitude: number;
++    longitude: number;
++    accuracy?: number;
++    name?: string;
++    address?: string;
++    source?: string;
++    isLive?: boolean;
++    caption?: string;
++  };
++  structuredContext?: Array<{ label: string; source?: string; type?: string; payload: unknown }>;
+ };
+ 
+ export type PluginHookBeforeAgentReplyResult = {
+diff --git a/src/plugins/provider-model-routes.cache.test.ts b/src/plugins/provider-model-routes.cache.test.ts
+new file mode 100644
+index 00000000..95ff5281
+--- /dev/null
++++ b/src/plugins/provider-model-routes.cache.test.ts
+@@ -0,0 +1,126 @@
++import fs from "node:fs";
++import path from "node:path";
++import { afterEach, describe, expect, it, vi } from "vitest";
++import { useAutoCleanupTempDirTracker } from "../../test/helpers/temp-dir.js";
++import { resolveModelCatalogIdentityKey } from "../agents/openai-model-routes.js";
++import { withEnv } from "../test-utils/env.js";
++import { withPluginMetadataSnapshotScope } from "./current-plugin-metadata-snapshot.js";
++import { createPluginCache, withPluginCache } from "./plugin-cache.js";
++import { finalizePluginMetadataSnapshot } from "./plugin-metadata-snapshot.js";
++import { createPluginMetadataSnapshotFixture } from "./plugin-metadata.test-support.js";
++import * as publicSurfaceLoader from "./public-surface-loader.js";
++
++const temporary = useAutoCleanupTempDirTracker(afterEach);
++afterEach(() => vi.restoreAllMocks());
++
++function fixture() {
++  const bundled = temporary.make("provider-policy-catalog-");
++  for (const id of ["first", "second"]) {
++    const root = path.join(bundled, id);
++    fs.mkdirSync(root);
++    fs.writeFileSync(path.join(root, "package.json"), JSON.stringify({ name: id, type: "module" }));
++    fs.writeFileSync(
++      path.join(root, "provider-policy-api.js"),
++      `export const normalizeModelCatalogId = ({ modelId }) => ${JSON.stringify(id + ":")} + modelId;`,
++    );
++  }
++  return {
++    env: { OPENCLAW_BUNDLED_PLUGINS_DIR: bundled, OPENCLAW_TEST_TRUST_BUNDLED_PLUGINS_DIR: "1" },
++    snapshot: (id?: string) =>
++      createPluginMetadataSnapshotFixture({
++        plugins: id
++          ? [{ id, rootDir: path.join(bundled, id), providers: ["fixture-provider"] }]
++          : [],
++      }),
++  };
++}
++
++describe("catalog identity policy preparation", () => {
++  const identity = (id: string, provider = "fixture-provider") =>
++    JSON.parse(resolveModelCatalogIdentityKey({ provider, id }));
++
++  it("prepares each provider once across distinct catalog rows without caching model hooks", () => {
++    const setup = fixture();
++    const original = setup.snapshot("first");
++    const inventory = vi.fn(() => original.plugins);
++    const snapshot = {
++      ...original,
++      get plugins() {
++        return inventory();
++      },
++    };
++    const artifacts = vi.spyOn(
++      publicSurfaceLoader,
++      "loadBundledPluginPublicArtifactModuleFromCandidatesSync",
++    );
++    withEnv(setup.env, () =>
++      withPluginCache(createPluginCache(), () =>
++        withPluginMetadataSnapshotScope(finalizePluginMetadataSnapshot(snapshot), () => {
++          expect(identity("warm")).toEqual(["fixture-provider", "first:warm"]);
++          expect(identity("warm", "missing-provider")).toEqual(["missing-provider", "warm"]);
++          const reads = inventory.mock.calls.length;
++          const loads = artifacts.mock.calls.length;
++          for (let i = 0; i < 200; i += 1) {
++            expect(identity(`model-${i}`)).toEqual(["fixture-provider", `first:model-${i}`]);
++            expect(identity(`model-${i}`, "missing-provider")).toEqual([
++              "missing-provider",
++              `model-${i}`,
++            ]);
++          }
++          expect(inventory).toHaveBeenCalledTimes(reads);
++          expect(artifacts).toHaveBeenCalledTimes(loads);
++        }),
++      ),
++    );
++  });
++
++  it("keeps empty views separate and observes changed owners in a new generation", () => {
++    const setup = fixture();
++    const owner = createPluginCache();
++    const { first, empty } = withPluginCache(owner, () => ({
++      first: setup.snapshot("first"),
++      empty: setup.snapshot(),
++    }));
++    withEnv(setup.env, () => {
++      withPluginCache(owner, () => {
++        withPluginMetadataSnapshotScope(empty, () =>
++          expect(identity("demo")).toEqual(["fixture-provider", "demo"]),
++        );
++        withPluginMetadataSnapshotScope(first, () =>
++          expect(identity("demo")).toEqual(["fixture-provider", "first:demo"]),
++        );
++        withPluginMetadataSnapshotScope(empty, () =>
++          expect(identity("demo")).toEqual(["fixture-provider", "demo"]),
++        );
++      });
++      withPluginCache(createPluginCache(), () =>
++        withPluginMetadataSnapshotScope(setup.snapshot("second"), () =>
++          expect(identity("demo")).toEqual(["fixture-provider", "second:demo"]),
++        ),
++      );
++      withPluginCache(owner, () =>
++        withPluginMetadataSnapshotScope(first, () =>
++          expect(identity("demo")).toEqual(["fixture-provider", "first:demo"]),
++        ),
++      );
++    });
++  });
++
++  it("invalidates cached hits and misses when bundled discovery is disabled and restored", () => {
++    const setup = fixture();
++    withEnv(setup.env, () =>
++      withPluginCache(createPluginCache(), () =>
++        withPluginMetadataSnapshotScope(setup.snapshot("first"), () => {
++          expect(identity("demo")).toEqual(["fixture-provider", "first:demo"]);
++          expect(identity("demo", "first")).toEqual(["first", "first:demo"]);
++          withEnv({ OPENCLAW_DISABLE_BUNDLED_PLUGINS: "1" }, () => {
++            expect(identity("demo")).toEqual(["fixture-provider", "demo"]);
++            expect(identity("demo", "first")).toEqual(["first", "demo"]);
++          });
++          expect(identity("demo")).toEqual(["fixture-provider", "first:demo"]);
++          expect(identity("demo", "first")).toEqual(["first", "first:demo"]);
++        }),
++      ),
++    );
++  });
++});
+diff --git a/src/plugins/providers.runtime-core.ts b/src/plugins/providers.runtime-core.ts
+index 16743963..f0c39b33 100644
+--- a/src/plugins/providers.runtime-core.ts
++++ b/src/plugins/providers.runtime-core.ts
+@@ -17,7 +17,9 @@ import { getCurrentPluginMetadataSnapshot } from "./current-plugin-metadata-snap
+ import { extractPluginInstallRecordsFromInstalledPluginIndex } from "./installed-plugin-index-install-records.js";
+ import { resolvePluginRegistrationConfigKey } from "./loader-registration-config.js";
+ import type { PluginLoadOptions } from "./loader-types.js";
++import { getScopedPluginCache, type PluginCache } from "./plugin-cache.js";
+ import { resolvePluginControlPlaneFingerprint } from "./plugin-control-plane-context.js";
++import { registerPluginMetadataProcessMemoLifecycleClear } from "./plugin-metadata-lifecycle.js";
+ import { resolvePluginMetadataSnapshot } from "./plugin-metadata-snapshot.js";
+ import type { PluginMetadataRegistryView } from "./plugin-metadata-snapshot.types.js";
+ import { hasCompletedPluginRuntimeRegistration } from "./plugin-runtime-artifact-binding.js";
+@@ -52,6 +54,22 @@ import {
+ } from "./runtime/load-context.js";
+ import type { ProviderPlugin } from "./types.js";
+ 
++type ProviderActivationConfig = {
++  sourceEntries: [string, unknown][];
++  config: ReturnType<typeof withActivatedPluginIds>;
++};
++
++let providerActivationConfigs = new WeakMap<
++  PluginCache,
++  WeakMap<NonNullable<PluginLoadOptions["config"]>, Map<string, ProviderActivationConfig>>
++>();
++registerPluginMetadataProcessMemoLifecycleClear(
++  () => {
++    providerActivationConfigs = new WeakMap();
++  },
++  { owner: "operation" },
++);
++
+ export function createProviderRegistryResolver(dependencies: {
+   loadOpenClawPlugins: (options: PluginLoadOptions) => PluginRegistry;
+   resolveRuntimePluginRegistry: (options?: PluginLoadOptions) => PluginRegistry | undefined;
+@@ -59,6 +77,49 @@ export function createProviderRegistryResolver(dependencies: {
+ }) {
+   const { loadOpenClawPlugins, resolveRuntimePluginRegistry, isPluginRegistryLoadInFlight } =
+     dependencies;
++  function resolveProviderActivationConfig(base: {
++    rawConfig?: PluginLoadOptions["config"];
++    explicitOwnerPluginIds: readonly string[];
++  }) {
++    const load = () =>
++      withActivatedPluginIds({ config: base.rawConfig, pluginIds: base.explicitOwnerPluginIds });
++    const operation = getScopedPluginCache();
++    if (operation?.kind !== "operation" || !base.rawConfig) {
++      return load();
++    }
++    let configs = providerActivationConfigs.get(operation);
++    if (!configs) {
++      configs = new WeakMap();
++      providerActivationConfigs.set(operation, configs);
++    }
++    let projections = configs.get(base.rawConfig);
++    if (!projections) {
++      projections = new Map();
++      configs.set(base.rawConfig, projections);
++    }
++    // Provider/model aliases have already resolved to exact owner ids. Reuse this
++    // projection so identical hooks share the auto-enable owner's same-turn facts;
++    // a fresh clone per row otherwise repeats every configured model policy scan.
++    // The projection shares other nested values, but copies plugins and top-level
++    // properties. Check plugin mutations and top-level replacements before reuse.
++    const key = JSON.stringify([base.explicitOwnerPluginIds, base.rawConfig.plugins]);
++    const sourceEntries = Object.entries(base.rawConfig);
++    const cached = projections.get(key);
++    if (
++      cached &&
++      cached.sourceEntries.length === sourceEntries.length &&
++      cached.sourceEntries.every(
++        ([name, value], index) =>
++          name === sourceEntries[index]?.[0] && value === sourceEntries[index]?.[1],
++      )
++    ) {
++      return cached.config;
++    }
++    const config = load();
++    projections.set(key, { sourceEntries, config });
++    return config;
++  }
++
+   type ProviderResolutionInputs = Parameters<typeof resolvePluginProviderRegistryCore>[0] & {
+     env: NodeJS.ProcessEnv;
+   };
+@@ -275,9 +336,9 @@ export function createProviderRegistryResolver(dependencies: {
+           ? sortUniqueStrings([...(params.onlyPluginIds ?? []), ...explicitOwnerPluginIds])
+           : undefined;
+       activation = resolveBundledCompatActivationInputs({
+-        rawConfig: withActivatedPluginIds({
+-          config: params.config,
+-          pluginIds: explicitOwnerPluginIds,
++        rawConfig: resolveProviderActivationConfig({
++          rawConfig: params.config,
++          explicitOwnerPluginIds,
+         }),
+         env: params.env,
+         workspaceDir: params.workspaceDir,
+diff --git a/src/plugins/providers.runtime.activation.test.ts b/src/plugins/providers.runtime.activation.test.ts
+new file mode 100644
+index 00000000..ba989571
+--- /dev/null
++++ b/src/plugins/providers.runtime.activation.test.ts
+@@ -0,0 +1,178 @@
++/** Protects operation-owned provider activation inputs and their freshness boundaries. */
++import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
++import type { OpenClawConfig } from "../config/types.openclaw.js";
++import type { PluginLoadOptions } from "./loader-types.js";
++import { createPluginCache, withPluginCache } from "./plugin-cache.js";
++import { clearPluginMetadataLifecycleCaches } from "./plugin-metadata-lifecycle.js";
++import { createPluginMetadataSnapshotFixture } from "./plugin-metadata.test-support.js";
++import { createProviderRegistryResolver } from "./providers.runtime-core.js";
++import { createEmptyPluginRegistry } from "./registry-empty.js";
++import { resetPluginRuntimeStateForTest } from "./runtime.js";
++
++const mocks = vi.hoisted(() => ({
++  isPluginRegistryLoadInFlight: vi.fn<(options: PluginLoadOptions) => boolean>(() => false),
++  getRuntimePluginRegistryForLoadOptions: vi.fn(),
++}));
++
++const { isPluginProvidersLoadInFlight, resolvePluginProvidersCore } =
++  createProviderRegistryResolver({
++    isPluginRegistryLoadInFlight: mocks.isPluginRegistryLoadInFlight,
++    resolveRuntimePluginRegistry: mocks.getRuntimePluginRegistryForLoadOptions,
++    loadOpenClawPlugins: () => {
++      throw new Error("runtime provider lookup must not activate a plugin registry");
++    },
++  });
++
++function createActivationQuery() {
++  const config: OpenClawConfig = {
++    agents: { defaults: { models: { "bench/model": {} } } },
++    plugins: { entries: { "bench-plugin": {} } },
++    models: {
++      providers: {
++        bench: {
++          api: "openai-completions",
++          baseUrl: "https://models.example.test/v1",
++          models: [],
++        },
++      },
++    },
++  };
++  return {
++    config,
++    env: {},
++    workspaceDir: "/tmp/provider-activation-test",
++    providerRefs: ["bench"],
++    pluginMetadataSnapshot: {
++      ...createPluginMetadataSnapshotFixture({
++        plugins: [
++          {
++            id: "bench-plugin",
++            providers: ["bench"],
++            modelCatalog: { aliases: { "bench-alias": { provider: "bench" } } },
++          },
++          { id: "native-plugin", activation: { onAgentHarnesses: ["native-fixture"] } },
++        ],
++      }),
++      discovery: { candidates: [], diagnostics: [] },
++    },
++  };
++}
++
++function readActivationOptions(query: ReturnType<typeof createActivationQuery>) {
++  isPluginProvidersLoadInFlight(query);
++  const options = mocks.isPluginRegistryLoadInFlight.mock.calls.at(-1)?.[0];
++  if (!options?.activationSourceConfig) {
++    throw new Error("expected provider activation options at the registry boundary");
++  }
++  return options;
++}
++
++beforeEach(() => {
++  clearPluginMetadataLifecycleCaches();
++  resetPluginRuntimeStateForTest();
++  const registry = createEmptyPluginRegistry();
++  registry.providers.push({
++    pluginId: "bench-plugin",
++    provider: { id: "bench", label: "Bench", auth: [] },
++    source: "/plugins/bench/index.js",
++  });
++  mocks.getRuntimePluginRegistryForLoadOptions.mockReturnValue(registry);
++});
++
++afterEach(() => {
++  clearPluginMetadataLifecycleCaches();
++  resetPluginRuntimeStateForTest();
++  vi.clearAllMocks();
++});
++
++describe("provider activation operation ownership", () => {
++  it("shares activation sources between provider preflight and alias lookup only in one operation", () => {
++    const query = createActivationQuery();
++    const first = withPluginCache(createPluginCache(), () => {
++      const preflight = readActivationOptions(query);
++      expect(
++        resolvePluginProvidersCore({ ...query, providerRefs: ["bench-alias"] }).map(
++          (provider) => provider.id,
++        ),
++      ).toEqual(["bench"]);
++      const runtime = mocks.getRuntimePluginRegistryForLoadOptions.mock.calls.at(-1)?.[0];
++      expect(runtime?.activationSourceConfig).toBe(preflight.activationSourceConfig);
++      return preflight.activationSourceConfig;
++    });
++    const next = withPluginCache(createPluginCache(), () => readActivationOptions(query));
++    expect(next.activationSourceConfig).not.toBe(first);
++  });
++
++  it("keeps distinct config objects and process-scoped calls independent", () => {
++    const query = createActivationQuery();
++    withPluginCache(createPluginCache(), () => {
++      const first = readActivationOptions(query);
++      const second = readActivationOptions({ ...query, config: { ...query.config } });
++      expect(second.activationSourceConfig).not.toBe(first.activationSourceConfig);
++    });
++    withPluginCache(createPluginCache({ kind: "process" }), () => {
++      const first = readActivationOptions(query);
++      expect(readActivationOptions(query).activationSourceConfig).not.toBe(
++        first.activationSourceConfig,
++      );
++    });
++  });
++
++  it("retains the authored config when its owner is already enabled and allowlisted", () => {
++    const query = createActivationQuery();
++    query.config.plugins = {
++      allow: ["bench-plugin"],
++      entries: { "bench-plugin": { enabled: true } },
++    };
++    for (const kind of ["operation", "process"] as const) {
++      withPluginCache(createPluginCache({ kind }), () => {
++        expect(readActivationOptions(query).activationSourceConfig).toBe(query.config);
++      });
++    }
++  });
++
++  it("refreshes copied config fields and plugin enablement during one operation", () => {
++    const query = createActivationQuery();
++    withPluginCache(createPluginCache(), () => {
++      const first = readActivationOptions(query);
++      query.config.agents = { defaults: { models: { "bench/model": { alias: "Changed" } } } };
++      query.config.auth = { profiles: {} };
++      const replaced = readActivationOptions(query);
++      expect(replaced.activationSourceConfig).not.toBe(first.activationSourceConfig);
++      expect(replaced.activationSourceConfig?.agents).toBe(query.config.agents);
++      expect(replaced.activationSourceConfig?.auth).toBe(query.config.auth);
++
++      query.config.plugins!.entries!["bench-plugin"]!.config = { endpoint: "changed" };
++      const pluginChanged = readActivationOptions(query);
++      expect(pluginChanged.activationSourceConfig).not.toBe(replaced.activationSourceConfig);
++      expect(
++        pluginChanged.activationSourceConfig?.plugins?.entries?.["bench-plugin"]?.config,
++      ).toEqual({ endpoint: "changed" });
++
++      query.config.plugins!.entries!["bench-plugin"]!.enabled = false;
++      const disabled = readActivationOptions(query);
++      expect(disabled.onlyPluginIds).toEqual([]);
++      expect(disabled.config?.plugins?.entries?.["bench-plugin"]?.enabled).toBe(false);
++    });
++  });
++
++  it("refreshes derived harness activation after nested config mutation and lifecycle retirement", () => {
++    const query = createActivationQuery();
++    withPluginCache(createPluginCache(), () => {
++      const first = readActivationOptions(query);
++      expect(first.config?.plugins?.entries?.["native-plugin"]).toBeUndefined();
++
++      query.config.agents!.defaults!.models!["bench/model"]!.agentRuntime = {
++        id: "native-fixture",
++      };
++      clearPluginMetadataLifecycleCaches();
++      const refreshed = readActivationOptions(query);
++
++      expect(refreshed.activationSourceConfig).not.toBe(first.activationSourceConfig);
++      expect(refreshed.config?.plugins?.entries?.["native-plugin"]?.enabled).toBe(true);
++      expect(refreshed.autoEnabledReasons?.["native-plugin"]).toContain(
++        "native-fixture agent runtime configured",
++      );
++    });
++  });
++});
+diff --git a/src/wizard/i18n/locales/en.ts b/src/wizard/i18n/locales/en.ts
+index a343c1ac..060c9d50 100644
+--- a/src/wizard/i18n/locales/en.ts
++++ b/src/wizard/i18n/locales/en.ts
+@@ -233,6 +233,8 @@ export const en = {
+       defaultModelBlankToKeep: "Default model (blank to keep)",
+       defaultSet: "Default model set to {model}",
+       defaultSetForAgent: 'Default model set to {model} for agent "{agent}".',
++      deterministicGateway: "dummy/dummy - No AI - deterministic gateway only",
++      deterministicNote: "dummy/note - deterministic NOTE model",
+       enterManually: "Enter model manually",
+       filterByProvider: "Filter models by provider",
+       keepCurrent: "Keep current ({value})",
+diff --git a/src/wizard/i18n/locales/zh-CN.ts b/src/wizard/i18n/locales/zh-CN.ts
+index f9a3512f..855cecf2 100644
+--- a/src/wizard/i18n/locales/zh-CN.ts
++++ b/src/wizard/i18n/locales/zh-CN.ts
+@@ -231,6 +231,8 @@ export const zh_CN = {
+       defaultModelBlankToKeep: "默认模型（留空则保留）",
+       defaultSet: "默认模型已设置为 {model}",
+       defaultSetForAgent: 'agent "{agent}" 的默认模型已设置为 {model}。',
++      deterministicGateway: "dummy/dummy - 无 AI - 仅确定性 Gateway",
++      deterministicNote: "dummy/note - deterministic NOTE model",
+       enterManually: "手动输入模型",
+       filterByProvider: "按 provider 筛选模型",
+       keepCurrent: "保留当前值（{value}）",
+diff --git a/src/wizard/i18n/locales/zh-TW.ts b/src/wizard/i18n/locales/zh-TW.ts
+index 23569e28..f2a58c60 100644
+--- a/src/wizard/i18n/locales/zh-TW.ts
++++ b/src/wizard/i18n/locales/zh-TW.ts
+@@ -231,6 +231,8 @@ export const zh_TW = {
+       defaultModelBlankToKeep: "預設模型（留空則保留）",
+       defaultSet: "預設模型已設定為 {model}",
+       defaultSetForAgent: 'agent "{agent}" 的預設模型已設定為 {model}。',
++      deterministicGateway: "dummy/dummy - 無 AI - 僅確定性 Gateway",
++      deterministicNote: "dummy/note - deterministic NOTE model",
+       enterManually: "手動輸入模型",
+       filterByProvider: "按 provider 篩選模型",
+       keepCurrent: "保留目前值（{value}）",
+diff --git a/test/scripts/runtime-postbuild.test.ts b/test/scripts/runtime-postbuild.test.ts
+index 35f61c54..2bf99d32 100644
+--- a/test/scripts/runtime-postbuild.test.ts
++++ b/test/scripts/runtime-postbuild.test.ts
+@@ -55,6 +55,7 @@ async function expectPathMissing(targetPath: string): Promise<void> {
+ }
+ 
+ async function writeExportHtmlBuildFixture(rootDir: string): Promise<void> {
++  await writeDeterministicReplyFixture(rootDir);
+   const sourceDir = path.join(rootDir, "src", "auto-reply", "reply", "export-html");
+   await fs.mkdir(sourceDir, { recursive: true });
+   await fs.writeFile(path.join(sourceDir, "template.html"), "<html></html>\n", "utf8");
+@@ -86,9 +87,18 @@ async function writeExportHtmlBuildFixture(rootDir: string): Promise<void> {
+   }
+ }
+ 
++async function writeDeterministicReplyFixture(rootDir: string): Promise<void> {
++  await fs.mkdir(path.join(rootDir, "src", "agents"), { recursive: true });
++  await fs.writeFile(
++    path.join(rootDir, "src", "agents", "deterministic-gateway-replies.txt"),
++    "custom deterministic reply\n",
++  );
++}
++
+ describe("runtime postbuild static assets", () => {
+   it("copies bundled hook metadata without replacing compiled handlers", async () => {
+     const rootDir = createTempDir("openclaw-runtime-postbuild-hooks-");
++    await writeDeterministicReplyFixture(rootDir);
+     writeUpdateCompatibilityBuildFixture(rootDir);
+     const sourceHookDir = path.join(rootDir, "src", "hooks", "bundled", "session-memory");
+     const distHookDir = path.join(rootDir, "dist", "bundled", "session-memory");
+@@ -318,6 +328,7 @@ describe("runtime postbuild static assets", () => {
+ 
+   it("stages copied static assets byte-for-byte during the same postbuild run", async () => {
+     const rootDir = createTempDir("openclaw-runtime-postbuild-");
++    await writeDeterministicReplyFixture(rootDir);
+     const source = "extensions/diffs/assets/viewer-runtime.js";
+     const output = "assets/viewer-runtime.js";
+     const distAsset = "dist/extensions/diffs/assets/viewer-runtime.js";
+@@ -405,6 +416,9 @@ describe("runtime postbuild static assets", () => {
+         "selected root only\n",
+       );
+       await expectPathMissing(moduleSentinelPath);
++      await expect(
++        fs.readFile(path.join(rootDir, "dist", "deterministic-gateway-replies.txt"), "utf8"),
++      ).resolves.toBe("custom deterministic reply\n");
+     } finally {
+       await fs.rm(moduleSentinelPath, { force: true });
+     }
+@@ -462,6 +476,7 @@ describe("runtime postbuild static assets", () => {
+ 
+   it("preserves restored dist static assets when plugin sources are absent", async () => {
+     const rootDir = createTempDir("openclaw-runtime-postbuild-");
++    await writeDeterministicReplyFixture(rootDir);
+     const output = "assets/viewer-runtime.js";
+     const distPluginDir = path.join(rootDir, "dist", "extensions", "diffs");
+     const runtimeAsset = path.join(rootDir, "dist-runtime", "extensions", "diffs", output);
+@@ -501,6 +516,7 @@ describe("runtime postbuild static assets", () => {
+ 
+   it("can skip static asset copies for minimal runtime builds", async () => {
+     const rootDir = createTempDir("openclaw-runtime-postbuild-");
++    await writeDeterministicReplyFixture(rootDir);
+     writeUpdateCompatibilityBuildFixture(rootDir);
+     const warn = vi.fn();
+     const output = "assets/viewer-runtime.js";
+@@ -1230,6 +1246,7 @@ describe("runtime postbuild static assets", () => {
+ 
+   it("keeps every recorded previous-release lazy import loadable after replacement", async () => {
+     const rootDir = createTempDir("openclaw-runtime-postbuild-update-compat-");
++    await writeDeterministicReplyFixture(rootDir);
+     writeUpdateCompatibilityBuildFixture(rootDir);
+     runRuntimePostBuild({
+       rootDir,
+
+diff --git a/src/auto-reply/reply/commands-models-catalog.ts b/src/auto-reply/reply/commands-models-catalog.ts
+index 00000000..00000000 100644
+--- a/src/auto-reply/reply/commands-models-catalog.ts
++++ b/src/auto-reply/reply/commands-models-catalog.ts
+@@ -1,5 +1,6 @@
+ import { normalizeOptionalString } from "@openclaw/normalization-core/string-coerce";
+ import { resolveAgentWorkspaceDir } from "../../agents/agent-scope.js";
++import { isDeterministicGatewayModel } from "../../agents/deterministic-gateway-model.js";
+ import { listCliRuntimeModelBackendBindings } from "../../agents/cli-backends.js";
+ import {
+   createModelCatalogDecisions,
+@@ -356,6 +357,24 @@ async function projectPreparedModelsProviderData(
+     }
+   };
+ 
++  const deterministicNativeEntries = catalog.filter(
++    (entry) =>
++      isDeterministicGatewayModel(entry.provider, entry.id) &&
++      entry.api == null &&
++      entry.baseUrl == null,
++  );
++  for (const entry of deterministicNativeEntries) {
++    if (
++      await hasAuth(entry.provider, {
++        modelId: entry.id,
++        api: entry.api,
++        baseUrl: entry.baseUrl,
++      })
++    ) {
++      add(entry.provider, entry.id);
++    }
++  }
++
+   for (const entry of visibleCatalog) {
+     if (incompatibleModelKeys.has(resolveModelCatalogIdentityKey(entry))) {
+       continue;
+@@ -396,7 +414,8 @@ async function projectPreparedModelsProviderData(
+   const pendingProviders = decisions.snapshot.pendingProviders?.filter(
+     (provider) =>
+       isModelsBrowseVisibleProvider(provider) &&
++      !(deterministicNativeEntries.length > 0 && normalizeProviderId(provider) === "dummy") &&
+       (options.view === "all" ||
+         visibilityPolicy.allowAny ||
+         [...visibilityPolicy.allowedKeys].some((key) => key.startsWith(`${provider}/`))),
+   );
+
+diff --git a/src/agents/prepared-model-runtime.catalog-access.ts b/src/agents/prepared-model-runtime.catalog-access.ts
+index 00000000..00000000 100644
+--- a/src/agents/prepared-model-runtime.catalog-access.ts
++++ b/src/agents/prepared-model-runtime.catalog-access.ts
+@@ -6,6 +6,7 @@ import {
+ import {
+   augmentPreparedModelCatalogWithAgentHarness,
+   isPreparedNativeModelCatalogReady,
+ } from "./harness/model-catalog.js";
+ import { prepareModelCatalogAuthLabels } from "./model-catalog-auth-labels.js";
++import { DETERMINISTIC_GATEWAY_PROVIDER } from "./deterministic-gateway-model.js";
+ import { createPreparedModelCatalogProviderNormalizer } from "./model-catalog-provider-normalizer.js";
+@@ -184,11 +184,11 @@ export function createFullModelCatalogAccess(
+       () =>
+         prepareModelCatalogAuthLabels({
+           config: params.agentFacts.input.config,
+           agentDir: params.agentFacts.input.agentDir,
+           workspaceDir: params.agentFacts.input.workspaceDir,
+           env: params.agentFacts.env,
+           store: params.agentFacts.authStore,
+-          providers: eligibleProviders,
++          providers: [...eligibleProviders, DETERMINISTIC_GATEWAY_PROVIDER],
+         }),
+     ),
+   };

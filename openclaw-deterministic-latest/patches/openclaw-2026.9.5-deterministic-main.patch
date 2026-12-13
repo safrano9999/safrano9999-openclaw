@@ -1,0 +1,100 @@
+diff --git a/scripts/lib/vitest-worker-compiler.mts b/scripts/lib/vitest-worker-compiler.mts
+index 8ec447a..83529b8 100644
+--- a/scripts/lib/vitest-worker-compiler.mts
++++ b/scripts/lib/vitest-worker-compiler.mts
+@@ -351,6 +351,12 @@ async function writeVitestWorkerManifest(
+   const buildInfo = `${JSON.stringify(resolveBuildInfo({ rootDir: root }), null, 2)}\n`;
+   fs.writeFileSync(path.join(outDir, "build-info.json"), buildInfo, restored ? {} : { flag: "wx" });
+   outputs["build-info.json"] = hashVitestWorkerArtifact(buildInfo);
++  // Compiled subprocesses share the operator-replaceable deterministic reply asset.
++  const repliesSource = path.join(root, "src/agents/deterministic-gateway-replies.txt");
++  const replies = fs.readFileSync(repliesSource);
++  inputs[repliesSource] ??= hashVitestWorkerArtifact(replies);
++  fs.writeFileSync(path.join(outDir, "deterministic-gateway-replies.txt"), replies, { flag: "wx" });
++  outputs["deterministic-gateway-replies.txt"] = hashVitestWorkerArtifact(replies);
+   const sortedInputs = Object.fromEntries(
+     Object.entries(inputs).toSorted(([a], [b]) => a.localeCompare(b)),
+   );
+diff --git a/scripts/runtime-postbuild.mts b/scripts/runtime-postbuild.mts
+index 534b885..a8e6875 100644
+--- a/scripts/runtime-postbuild.mts
++++ b/scripts/runtime-postbuild.mts
+@@ -784,6 +784,12 @@ export function runRuntimePostBuild(params: RuntimePostBuildParams = {}) {
+   runPhase("bundled plugin metadata", () => copyBundledPluginMetadata(phaseParams));
+   runPhase("bundled hook metadata", () => copyHookMetadata(phaseParams));
+   runPhase("official channel catalog", () => writeOfficialChannelCatalog(phaseParams));
++  runPhase("deterministic gateway reply", () => {
++    const repliesSource = path.join(rootDir, "src/agents/deterministic-gateway-replies.txt");
++    if (fsImpl.existsSync(repliesSource)) {
++      fsImpl.copyFileSync(repliesSource, path.join(rootDir, "dist/deterministic-gateway-replies.txt"));
++    }
++  });
+   runPhase("export HTML assets", () => copyExportHtmlTemplates(phaseParams));
+   runPhase("bundled plugin runtime overlay", () => stageBundledPluginRuntime(phaseParams));
+   runPhase("static extension assets", () => {
+diff --git a/src/agents/deterministic-gateway-model.test.ts b/src/agents/deterministic-gateway-model.test.ts
+new file mode 100644
+index 0000000..a7c0296
+--- /dev/null
++++ b/src/agents/deterministic-gateway-model.test.ts
+@@ -0,0 +1,22 @@
++import { describe, expect, it } from "vitest";
++import {
++  DETERMINISTIC_GATEWAY_REPLY,
++  isDeterministicGatewayModel,
++  isDeterministicNoteModel,
++} from "./deterministic-gateway-model.js";
++
++describe("deterministic gateway models", () => {
++  it("accepts dummy/dummy and dummy/note", () => {
++    expect(isDeterministicGatewayModel("dummy", "dummy")).toBe(true);
++    expect(isDeterministicGatewayModel("dummy", "note")).toBe(true);
++    expect(isDeterministicGatewayModel("dummy", "other")).toBe(false);
++  });
++
++  it("loads the dummy response and identifies the NOTE model", () => {
++    expect(DETERMINISTIC_GATEWAY_REPLY).toBe(
++      "Not a valid command. Use /tools to see available commands.",
++    );
++    expect(isDeterministicNoteModel("dummy", "note")).toBe(true);
++    expect(isDeterministicNoteModel("dummy", "dummy")).toBe(false);
++  });
++});
+diff --git a/src/agents/deterministic-gateway-model.ts b/src/agents/deterministic-gateway-model.ts
+new file mode 100644
+index 0000000..7acabb6
+--- /dev/null
++++ b/src/agents/deterministic-gateway-model.ts
+@@ -0,0 +1,25 @@
++import fs from "node:fs";
++import { fileURLToPath } from "node:url";
++
++const repliesPath = fileURLToPath(new URL("./deterministic-gateway-replies.txt", import.meta.url));
++const gatewayReply = fs.readFileSync(repliesPath, "utf8").trim();
++if (!gatewayReply) throw new Error(`Invalid deterministic replies file: ${repliesPath}`);
++
++export const DETERMINISTIC_GATEWAY_PROVIDER = "dummy";
++export const DETERMINISTIC_GATEWAY_MODEL = "dummy";
++export const DETERMINISTIC_GATEWAY_MODEL_REF = `${DETERMINISTIC_GATEWAY_PROVIDER}/${DETERMINISTIC_GATEWAY_MODEL}`;
++export const DETERMINISTIC_NOTE_MODEL = "note";
++export const DETERMINISTIC_NOTE_MODEL_REF = `${DETERMINISTIC_GATEWAY_PROVIDER}/${DETERMINISTIC_NOTE_MODEL}`;
++export const DETERMINISTIC_GATEWAY_REPLY = gatewayReply;
++export function isDeterministicGatewayModel(provider: string, model: string): boolean {
++  return (
++    provider.trim().toLowerCase() === DETERMINISTIC_GATEWAY_PROVIDER &&
++    [DETERMINISTIC_GATEWAY_MODEL, DETERMINISTIC_NOTE_MODEL].includes(model.trim().toLowerCase())
++  );
++}
++export function isDeterministicNoteModel(provider: string, model: string): boolean {
++  return (
++    provider.trim().toLowerCase() === DETERMINISTIC_GATEWAY_PROVIDER &&
++    model.trim().toLowerCase() === DETERMINISTIC_NOTE_MODEL
++  );
++}
+diff --git a/src/agents/deterministic-gateway-replies.txt b/src/agents/deterministic-gateway-replies.txt
+new file mode 100644
+index 0000000..75bfe8c
+--- /dev/null
++++ b/src/agents/deterministic-gateway-replies.txt
+@@ -0,0 +1 @@
++Not a valid command. Use /tools to see available commands.
