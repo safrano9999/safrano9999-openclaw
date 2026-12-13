@@ -1,0 +1,30 @@
+{
+  "name": "openclaw-mcp-server-bridge",
+  "version": "0.5.2",
+  "private": true,
+  "type": "module",
+  "description": "Generic OpenClaw MCP server, direct notifications and Python event handlers",
+  "license": "MIT",
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "build": "node scripts/build.js",
+    "test:host": "node scripts/host-contract.js"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "esbuild": "0.28.2",
+    "zod": "4.6.7"
+  },
+  "engines": {
+    "node": ">=24.16.0 <25 || >=26.1.0"
+  },
+  "openclaw": {
+    "extensions": [
+      "./dist/index.js"
+    ],
+    "compat": {
+      "pluginApi": ">=2026.9.4",
+      "minGatewayVersion": ">=2026.9.4"
+    }
+  }
+}
