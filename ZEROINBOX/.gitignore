@@ -1,0 +1,15 @@
+.env
+config.conf
+.gmail-oauth-client.json
+.gmail-token*.json
+.venv/
+__pycache__/
+*.pyc
+logs/
+state/
+REPORTS/
+.tag
+/zeroinbox-latest.zip
+/zeroinbox-latest.zip.sha256
+# Local deterministic routing override; bind-mounted into the runtime container.
+/deterministicsort.json

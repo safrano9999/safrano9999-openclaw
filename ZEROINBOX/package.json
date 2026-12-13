@@ -1,0 +1,27 @@
+{
+  "name": "zeroinbox",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "setup": "./setup.sh",
+    "setup:python": "./scripts/setup-python.sh",
+    "accounts:init": "./ZEROINBOX_init.sh",
+    "gmail:init-labels": "./scripts/gmail-init-labels",
+    "check": "./scripts/check.sh"
+  },
+  "dependencies": {},
+  "openclaw": {
+    "extensions": [
+      "./index.js"
+    ],
+    "compat": {
+      "pluginApi": ">=2026.5.12-beta.1",
+      "minGatewayVersion": "2026.5.12-beta.1"
+    },
+    "build": {
+      "openclawVersion": "2026.5.12-beta.1",
+      "pluginSdkVersion": "2026.5.12-beta.1"
+    }
+  }
+}
