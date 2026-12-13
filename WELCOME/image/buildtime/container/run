@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+: "${FEDORA_BUILDTIME_EXAMPLES_DIR:?FEDORA_BUILDTIME_EXAMPLES_DIR is required}"
+: "${FEDORA_BUILDTIME_REPOSITORY_DIR:?FEDORA_BUILDTIME_REPOSITORY_DIR is required}"
+
+script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+repository_dir="$(cd -- "$FEDORA_BUILDTIME_REPOSITORY_DIR" && pwd -P)"
+hook_repository_dir="$(cd -- "$script_dir/../../.." && pwd -P)"
+examples_dir="$(cd -- "$FEDORA_BUILDTIME_EXAMPLES_DIR" && pwd -P)"
+
+if [ "$repository_dir" != "$hook_repository_dir" ]; then
+    echo "Buildtime repository directory does not own this hook: $repository_dir" >&2
+    exit 2
+fi
+
+exec python3 "$script_dir/welcome_ref.py" \
+    "$examples_dir" \
+    "$repository_dir/ref.conf"
